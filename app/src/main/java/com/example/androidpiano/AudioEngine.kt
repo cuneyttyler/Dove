@@ -35,6 +35,11 @@ object AudioEngine {
     external fun nativeSetFxParam(trackIdx: Int, slotIdx: Int, paramId: Int, value: Float)
     external fun nativeGetFxGainReduction(trackIdx: Int, slotIdx: Int): Float
 
+    external fun nativeSetMasterVolume(vol: Float)
+    external fun nativeSetMasterPan(pan: Float)
+    external fun nativeSetMasterFxSlot(slotIdx: Int, fxType: Int, enabled: Boolean)
+    external fun nativeSetMasterFxParam(slotIdx: Int, paramId: Int, value: Float)
+
     external fun nativeClearTrackEvents(trackIdx: Int)
     external fun nativeAddTrackEvent(trackIdx: Int, beat: Double, status: Int, data1: Int, data2: Int)
     external fun nativeClearTrackAutomation(trackIdx: Int)

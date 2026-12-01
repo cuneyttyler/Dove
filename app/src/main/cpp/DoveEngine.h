@@ -94,6 +94,12 @@ public:
     void setFxParam(int trackIdx, int slotIdx, int paramId, float value);
     float getFxGainReduction(int trackIdx, int slotIdx) const;
 
+    // Master Bus Controls
+    void setMasterVolume(float vol);
+    void setMasterPan(float pan);
+    void setMasterFxSlot(int slotIdx, FxType type, bool enabled);
+    void setMasterFxParam(int slotIdx, int paramId, float value);
+
     // Sequencer & Automation
     void clearTrackEvents(int trackIdx);
     void addTrackEvent(int trackIdx, double beat, uint8_t status, uint8_t data1, uint8_t data2);
@@ -136,6 +142,9 @@ private:
     int mFramesPerBurst = 192;
 
     std::array<DawTrack, kMaxTracks> mTracks;
+    float mMasterVolume = 1.0f;
+    float mMasterPan = 0.0f;
+    std::array<FxSlot, 8> mMasterFx;
 
     // Transport state
     std::atomic<bool> mPlaying{false};

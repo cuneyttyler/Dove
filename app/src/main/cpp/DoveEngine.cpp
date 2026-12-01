@@ -39,6 +39,9 @@ bool DoveEngine::start() {
             slot.init(mSampleRate);
         }
     }
+    for (auto& slot : mMasterFx) {
+        slot.init(mSampleRate);
+    }
 
     result = mStream->requestStart();
     if (result != oboe::Result::OK) {
@@ -157,6 +160,18 @@ void DoveEngine::setFxParam(int trackIdx, int slotIdx, int paramId, float value)
 float DoveEngine::getFxGainReduction(int trackIdx, int slotIdx) const {
     if (trackIdx < 0 || trackIdx >= kMaxTracks || slotIdx < 0 || slotIdx >= 8) return 0.0f;
     return mTracks[trackIdx].fx[slotIdx].gainReductionDb;
+}
+
+void DoveEngine::setMasterVolume(float vol) { mMasterVolume = std::clamp(vol, 0.0f, 1.5f); }
+void DoveEngine::setMasterPan(float pan) { mMasterPan = std::clamp(pan, -1.0f, 1.0f); }
+void DoveEngine::setMasterFxSlot(int slotIdx, FxType type, bool enabled) {
+    if (slotIdx < 0 || slotIdx >= 8) return;
+    mMasterFx[slotIdx].type = type;
+    mMasterFx[slotIdx].enabled = enabled;
+}
+void DoveEngine::setMasterFxParam(int slotIdx, int paramId, float value) {
+    if (slotIdx < 0 || slotIdx >= 8 || paramId < 0 || paramId >= 8) return;
+    mMasterFx[slotIdx].params[paramId] = std::clamp(value, 0.0f, 1.0f);
 }
 
 void DoveEngine::clearTrackEvents(int trackIdx) {
@@ -337,10 +352,17 @@ oboe::DataCallbackResult DoveEngine::onAudioReady(
         mPlayheadBeat.store(beatEnd, std::memory_order_relaxed);
     }
 
+    for (auto& slot : mMasterFx) {
+        slot.process(mMasterL.data(), mMasterR.data(), frames, mSampleRate);
+    }
+
+    float mGainL = mMasterVolume * (1.0f - std::max(0.0f, mMasterPan));
+    float mGainR = mMasterVolume * (1.0f + std::min(0.0f, mMasterPan));
+
     auto* out = static_cast<float*>(audioData);
     for (int i = 0; i < frames; ++i) {
-        out[i * 2] = std::tanh(mMasterL[i]);
-        out[i * 2 + 1] = std::tanh(mMasterR[i]);
+        out[i * 2] = std::tanh(mMasterL[i] * mGainL);
+        out[i * 2 + 1] = std::tanh(mMasterR[i] * mGainR);
     }
 
     return oboe::DataCallbackResult::Continue;

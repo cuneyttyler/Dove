@@ -143,6 +143,28 @@ Java_com_example_androidpiano_AudioEngine_nativeGetFxGainReduction(JNIEnv*, jobj
 }
 
 JNIEXPORT void JNICALL
+Java_com_example_androidpiano_AudioEngine_nativeSetMasterVolume(JNIEnv*, jobject, jfloat vol) {
+    gEngine.setMasterVolume(vol);
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_androidpiano_AudioEngine_nativeSetMasterPan(JNIEnv*, jobject, jfloat pan) {
+    gEngine.setMasterPan(pan);
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_androidpiano_AudioEngine_nativeSetMasterFxSlot(
+    JNIEnv*, jobject, jint slotIdx, jint fxType, jboolean enabled) {
+    gEngine.setMasterFxSlot(slotIdx, static_cast<FxType>(fxType), enabled == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_androidpiano_AudioEngine_nativeSetMasterFxParam(
+    JNIEnv*, jobject, jint slotIdx, jint paramId, jfloat val) {
+    gEngine.setMasterFxParam(slotIdx, paramId, val);
+}
+
+JNIEXPORT void JNICALL
 Java_com_example_androidpiano_AudioEngine_nativeClearTrackEvents(JNIEnv*, jobject, jint trackIdx) {
     gEngine.clearTrackEvents(trackIdx);
 }
