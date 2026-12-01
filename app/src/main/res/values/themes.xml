@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.DoveDaw" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:windowBackground">#090A10</item>
+        <item name="android:colorBackground">#090A10</item>
+        <item name="android:statusBarColor">#11141E</item>
+        <item name="android:navigationBarColor">#090A10</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="colorPrimary">#6D28D9</item>
+        <item name="colorSecondary">#38BDF8</item>
+        <item name="colorSurface">#11141E</item>
+    </style>
+</resources>
