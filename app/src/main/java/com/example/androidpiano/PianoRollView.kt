@@ -47,9 +47,25 @@ class PianoRollView @JvmOverloads constructor(
 
     private var track: DawTrackState? = null
     private var scrollX = 0f
-    private val baseNote = 60   // C4
-    private val rows = 13       // C4..C5
+    private var scrollY = -1f
+    private val minMidi = 24     // C1
+    private val maxMidi = 108    // C8
+    private val totalRows = maxMidi - minMidi + 1 // 85 keys across 7 octaves
+    private val visibleRows = 13 // ~1 octave visible cleanly at a time
     private val keyRulerWidth = 74f
+
+    private fun rowHeightPx(): Float = (height.toFloat() / visibleRows).coerceAtLeast(32f)
+
+    private fun ensureScrollYInitialized() {
+        val rowH = rowHeightPx()
+        val maxScrollY = (totalRows * rowH - height.toFloat()).coerceAtLeast(0f)
+        if (scrollY < 0f) {
+            // Default view shows C4..C5 (row for note 72 = C5 at top)
+            scrollY = ((maxMidi - 72) * rowH).coerceIn(0f, maxScrollY)
+        } else {
+            scrollY = scrollY.coerceIn(0f, maxScrollY)
+        }
+    }
 
     private fun currentTotalSteps(): Int {
         val t = track
@@ -103,6 +119,15 @@ class PianoRollView @JvmOverloads constructor(
             if (sx < scrollX || ex > scrollX + gridW) {
                 scrollX = sx.coerceAtLeast(0f)
             }
+            if (sel.notes.isNotEmpty() && height > 0) {
+                val avgNote = sel.notes.map { it.second }.average().toInt().coerceIn(minMidi, maxMidi)
+                val rowH = rowHeightPx()
+                val maxSY = (totalRows * rowH - height.toFloat()).coerceAtLeast(0f)
+                val targetY = ((maxMidi - (avgNote + 5)).coerceAtLeast(0) * rowH).coerceIn(0f, maxSY)
+                if (scrollY < 0f || ((maxMidi - avgNote) * rowH !in scrollY..(scrollY + height))) {
+                    scrollY = targetY
+                }
+            }
         }
         invalidate()
     }
@@ -114,7 +139,8 @@ class PianoRollView @JvmOverloads constructor(
 
         val gridLeft = if (automationMode) 0f else keyRulerWidth
         val cellW = cellWidthPx()
-        val cellH = h / rows
+        ensureScrollYInitialized()
+        val cellH = rowHeightPx()
 
         val t = track
         val selClip = t?.clips?.firstOrNull { it.id == selectedClipId }
@@ -124,14 +150,24 @@ class PianoRollView @JvmOverloads constructor(
             if (ex > sx) canvas.drawRect(sx, 0f, ex, h, selRegionPaint)
         }
 
+        val firstVisRow = ((scrollY / cellH).toInt() - 1).coerceIn(0, totalRows - 1)
+        val lastVisRow = (((scrollY + h) / cellH).toInt() + 1).coerceIn(0, totalRows - 1)
+
         if (!automationMode) {
-            for (r in 0 until rows) {
-                val note = (baseNote + rows - 1) - r
-                val top = r * cellH
+            for (r in firstVisRow..lastVisRow) {
+                val note = maxMidi - r
+                val top = r * cellH - scrollY
                 val isBlack = isBlackKey(note)
                 if (isBlack) {
                     canvas.drawRect(gridLeft, top, w, top + cellH, rowDarkPaint)
                 }
+                canvas.drawLine(gridLeft, top + cellH, w, top + cellH, if (note % 12 == 0) beatPaint else gridPaint)
+            }
+        } else {
+            val autoCellH = h / visibleRows
+            for (r in 0..visibleRows) {
+                val y = r * autoCellH
+                canvas.drawLine(gridLeft, y, w, y, gridPaint)
             }
         }
 
@@ -147,10 +183,6 @@ class PianoRollView @JvmOverloads constructor(
             }
             canvas.drawLine(x, 0f, x, h, p)
         }
-        for (r in 0..rows) {
-            val y = r * cellH
-            canvas.drawLine(gridLeft, y, w, y, gridPaint)
-        }
 
         if (t != null) {
             if (!automationMode) {
@@ -161,15 +193,16 @@ class PianoRollView @JvmOverloads constructor(
                     for ((relStep, note) in clip.notes) {
                         val globalStep = clip.startStep + relStep
                         val lenSteps = (clip.noteLengths[Pair(relStep, note)] ?: 1).coerceAtLeast(1)
-                        val r = (baseNote + rows - 1) - note
-                        if (r in 0 until rows) {
+                        val r = maxMidi - note
+                        if (r in 0 until totalRows) {
                             val left = gridLeft + globalStep * cellW - scrollX + 1.5f
                             val noteW = (lenSteps * cellW - 3f).coerceAtLeast(cellW - 3f)
                             val right = left + noteW
-                            if (right < gridLeft || left > w) continue
+                            val top = r * cellH - scrollY + 2.5f
+                            val bottom = top + cellH - 5f
+                            if (right < gridLeft || left > w || bottom < 0f || top > h) continue
                             val drawLeft = left.coerceAtLeast(gridLeft)
-                            val top = r * cellH + 2.5f
-                            canvas.drawRoundRect(drawLeft, top, right, top + cellH - 5f, 4f, 4f, paint)
+                            canvas.drawRoundRect(drawLeft, top, right, bottom, 4f, 4f, paint)
                             if (isSel && cellW >= 18f && drawLeft + 24f <= right) {
                                 canvas.drawText(noteName(note), (drawLeft + right) / 2f, top + cellH * 0.62f, noteTextPaint)
                             }
@@ -206,14 +239,18 @@ class PianoRollView @JvmOverloads constructor(
             }
         }
 
-        // Draw fixed Piano key ruler last so notes scrolling left stay cleanly clipped under keys
+        // Draw fixed Piano key ruler last across visible octaves
         if (!automationMode) {
-            for (r in 0 until rows) {
-                val note = (baseNote + rows - 1) - r
-                val top = r * cellH
+            for (r in firstVisRow..lastVisRow) {
+                val note = maxMidi - r
+                val top = r * cellH - scrollY
                 val isBlack = isBlackKey(note)
                 canvas.drawRect(0f, top, keyRulerWidth - 2f, top + cellH - 1f, if (isBlack) blackKeyPaint else whiteKeyPaint)
-                keyLabelPaint.color = if (isBlack) Color.WHITE else Color.BLACK
+                keyLabelPaint.color = when {
+                    note % 12 == 0 -> Color.parseColor("#1D4ED8")
+                    isBlack -> Color.WHITE
+                    else -> Color.BLACK
+                }
                 canvas.drawText(noteName(note), 8f, top + cellH * 0.68f, keyLabelPaint)
             }
         }
@@ -221,12 +258,18 @@ class PianoRollView @JvmOverloads constructor(
 
     private fun toggleNoteAt(x: Float, y: Float) {
         val t = track ?: return
+        ensureScrollYInitialized()
+        val cellH = rowHeightPx()
+        val row = ((y + scrollY) / cellH).toInt().coerceIn(0, totalRows - 1)
+        val note = maxMidi - row
+
         val gridLeft = keyRulerWidth
-        if (x < gridLeft) return
+        if (x < gridLeft) {
+            AudioEngine.nativePushTrackMidi(t.index, 0x90, note, 105)
+            return
+        }
         val cellW = cellWidthPx()
         val step = (((x - gridLeft) + scrollX) / cellW).toInt().coerceAtLeast(0)
-        val row = ((y / height) * rows).toInt().coerceIn(0, rows - 1)
-        val note = (baseNote + rows - 1) - row
 
         val currentSel = t.clips.firstOrNull { it.id == selectedClipId }
         val clickedClip = t.clips.firstOrNull { step >= it.startStep && step < it.startStep + it.lengthSteps }
@@ -277,7 +320,10 @@ class PianoRollView @JvmOverloads constructor(
 
         override fun onScroll(e1: MotionEvent?, e2: MotionEvent, distanceX: Float, distanceY: Float): Boolean {
             if (automationMode) return false
+            ensureScrollYInitialized()
+            val maxSY = (totalRows * rowHeightPx() - height.toFloat()).coerceAtLeast(0f)
             scrollX = (scrollX + distanceX).coerceAtLeast(0f)
+            scrollY = (scrollY + distanceY).coerceIn(0f, maxSY)
             invalidate()
             return true
         }

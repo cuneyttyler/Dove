@@ -231,7 +231,7 @@ class ArrangementView @JvmOverloads constructor(
 
                 for ((relStep, note) in clip.notes) {
                     val nx = clipRect.left + 6f + (relStep.toFloat() / clip.lengthSteps.coerceAtLeast(1)) * (clipRect.width() - 12f)
-                    val ny = clipRect.bottom - 8f - (((note - 48).coerceIn(0, 36)) / 36f) * (clipRect.height() - 16f)
+                    val ny = clipRect.bottom - 8f - (((note - 36).coerceIn(0, 60)) / 60f) * (clipRect.height() - 16f)
                     val lenSteps = clip.noteLengths[Pair(relStep, note)] ?: 1
                     val noteW = ((lenSteps.toFloat() / clip.lengthSteps.coerceAtLeast(1)) * (clipRect.width() - 12f)).coerceAtLeast(stepW * 0.65f)
                     canvas.drawLine(nx, ny, (nx + noteW).coerceAtMost(clipRect.right - 4f), ny, noteMiniPaint)
