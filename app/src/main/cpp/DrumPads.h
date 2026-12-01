@@ -68,6 +68,12 @@ public:
         p.velocity = velocity / 127.0f;
     }
 
+    void allNotesOff() {
+        for (auto& p : pads) {
+            p.active = false;
+        }
+    }
+
     void setPadSample(int padIndex, int sampleRate, int channels, const float* data, size_t numFrames) {
         if (padIndex < 0 || padIndex >= kNumPads) return;
         auto& p = pads[padIndex];

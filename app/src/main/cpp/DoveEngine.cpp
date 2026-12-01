@@ -71,14 +71,21 @@ void DoveEngine::pushMidiEvent(int trackIdx, uint8_t status, uint8_t data1, uint
     mWriteIdx.store(next, std::memory_order_release);
 }
 
+void DoveEngine::silenceAllVoices() {
+    for (auto& t : mTracks) {
+        t.synth.allNotesOff();
+        t.sampler.allNotesOff();
+        t.pads.allNotesOff();
+    }
+    mMetronomeEnv = 0.0f;
+}
+
 void DoveEngine::setPlaying(bool play) {
     mPlaying.store(play, std::memory_order_relaxed);
     if (!play) {
         mLastMetronomeBeat = -1;
-        for (auto& t : mTracks) {
-            t.synth.allNotesOff();
-            t.sampler.allNotesOff();
-        }
+        mSeekClearVoices.store(true, std::memory_order_release);
+        if (!mStream) silenceAllVoices();
     }
 }
 
@@ -92,6 +99,8 @@ void DoveEngine::setLoop(bool enabled, double startBeat, double endBeat) {
 }
 void DoveEngine::setPlayheadBeat(double beat) {
     mPlayheadBeat.store(std::max(0.0, beat), std::memory_order_relaxed);
+    mSeekClearVoices.store(true, std::memory_order_release);
+    if (!mStream) silenceAllVoices();
 }
 
 void DoveEngine::setTrackActive(int trackIdx, bool active) {
@@ -292,6 +301,9 @@ oboe::DataCallbackResult DoveEngine::onAudioReady(
     int32_t numFrames) {
 
     int32_t frames = std::min(numFrames, static_cast<int32_t>(kMaxFramesPerBlock));
+    if (mSeekClearVoices.exchange(false, std::memory_order_acquire)) {
+        silenceAllVoices();
+    }
     processLiveMidi();
 
     std::fill(mMasterL.begin(), mMasterL.begin() + frames, 0.0f);
@@ -379,6 +391,7 @@ oboe::DataCallbackResult DoveEngine::onAudioReady(
 
     if (playing) {
         if (mLooping.load(std::memory_order_relaxed) && beatEnd >= mLoopEnd) {
+            silenceAllVoices();
             beatEnd = mLoopStart;
         }
         mPlayheadBeat.store(beatEnd, std::memory_order_relaxed);

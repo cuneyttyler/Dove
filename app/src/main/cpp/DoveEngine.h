@@ -138,6 +138,7 @@ private:
     void processLiveMidi();
     void dispatchMidiToTrack(int trackIdx, uint8_t status, uint8_t data1, uint8_t data2);
     void evaluateAutomation(int trackIdx, double beat);
+    void silenceAllVoices();
 
     std::shared_ptr<oboe::AudioStream> mStream;
     int mSampleRate = 48000;
@@ -156,6 +157,7 @@ private:
     std::atomic<int> mIsolatedTrack{-1};
     std::atomic<float> mBpm{120.0f};
     std::atomic<double> mPlayheadBeat{0.0};
+    std::atomic<bool> mSeekClearVoices{false};
     double mLoopStart = 0.0;
     double mLoopEnd = 16.0;
     int mLastMetronomeBeat = -1;
