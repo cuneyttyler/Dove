@@ -1300,8 +1300,8 @@ class MainActivity : AppCompatActivity() {
 
         addSection("Track View (Arrangement)", listOf(
             "Single tap a clip: select it (clears previous selection; tap again to deselect).",
-            "Double tap a clip: multi-select multiple clips. Double tap empty space: clear selection.",
-            "Triple tap a clip: open that clip in Piano Roll.",
+            "Double tap an unselected clip: multi-select multiple clips. Double tap a selected clip (or triple tap any clip): open that clip in Piano Roll.",
+            "Double tap empty space: clear selection.",
             "One-finger drag on empty space pans/moves Track View; enable the ▭ Select icon next to Undo/Redo to drag-draw a selection rectangle instead.",
             "Long-tap a clip: Open in Piano Roll, Quantize MIDI, Split Clip Here, Merge Adjacent Clips, Copy, Cut, Duplicate, Delete, or Clear Selection.",
             "Long-tap empty space: Create New Clip, Paste Clips, Duplicate Track, or Set Start/End.",
@@ -1313,8 +1313,8 @@ class MainActivity : AppCompatActivity() {
         addSection("Piano Roll & Automation", listOf(
             "Single tap empty grid: insert a note at the selected Grid size and preview it.",
             "Single tap a note: select it (clears previous selection; tap again to deselect).",
-            "Double tap a note: multi-select multiple notes. Double tap empty grid: clear note selection.",
-            "Triple tap a note: delete that note.",
+            "Double tap an unselected note: multi-select multiple notes. Double tap a selected note: delete that note.",
+            "Double tap empty grid: clear note selection.",
             "One-finger drag on empty grid pans Piano Roll (or draws a selection rectangle when ▭ Select is active); tap left piano keys to preview pitch.",
             "Long-tap grid or notes: Copy Selected, Cut Selected, Duplicate Selected, Paste Notes, Delete Selected, Select All in Clip, or Clear Selection.",
             "Drag selected note body to move all selected notes; drag left/right edges to resize start or length.",

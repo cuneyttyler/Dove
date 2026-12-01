@@ -549,8 +549,8 @@ class PianoRollView @JvmOverloads constructor(
 
     private val multiTapDetector = MultiTapDetector(
         onSingleTap = { x, y -> if (!automationMode) handleSingleTapNote(x, y) },
-        onDoubleTap = { x, y -> if (!automationMode) handleDoubleTapMultiSelect(x, y) },
-        onTripleTap = { x, y -> if (!automationMode) handleTripleTapRemove(x, y) }
+        onDoubleTap = { x, y -> if (!automationMode) handleDoubleTapNote(x, y) },
+        onTripleTap = null
     )
 
     override fun onDetachedFromWindow() {
@@ -625,7 +625,7 @@ class PianoRollView @JvmOverloads constructor(
         invalidate()
     }
 
-    private fun handleDoubleTapMultiSelect(x: Float, y: Float) {
+    private fun handleDoubleTapNote(x: Float, y: Float) {
         if (y < headerH || x < keyRulerWidth) return
         val t = track ?: return
         val hit = findNoteHitWithEdge(x, y)
@@ -637,30 +637,17 @@ class PianoRollView @JvmOverloads constructor(
         val (clip, key, _) = hit
         val noteId = Pair(clip.id, key)
         if (noteId in selectedNotes) {
+            onBeforeTouchMutate?.invoke()
+            clip.notes.remove(key)
+            clip.noteLengths.remove(key)
             selectedNotes.remove(noteId)
+            onGridChanged?.invoke()
         } else {
             selectedClipId = clip.id
             selectedNotes.add(noteId)
             onClipSelectionChanged?.invoke(clip)
             previewNote(t.index, key.second)
         }
-        invalidate()
-    }
-
-    private fun handleTripleTapRemove(x: Float, y: Float) {
-        if (y < headerH || x < keyRulerWidth) return
-        val hit = findNoteHitWithEdge(x, y)
-        if (hit == null) {
-            selectedNotes.clear()
-            invalidate()
-            return
-        }
-        val (clip, key, _) = hit
-        onBeforeTouchMutate?.invoke()
-        clip.notes.remove(key)
-        clip.noteLengths.remove(key)
-        selectedNotes.remove(Pair(clip.id, key))
-        onGridChanged?.invoke()
         invalidate()
     }
 

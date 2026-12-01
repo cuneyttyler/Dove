@@ -192,9 +192,14 @@ class ArrangementView @JvmOverloads constructor(
         selectedPos = trackPos
         if (clip != null) {
             if (multiSelect) {
-                if (clip.id in selectedClipIds) {
-                    selectedClipIds.remove(clip.id)
-                    selectedClipId = selectedClipIds.lastOrNull()
+                val isSelected = clip.id in selectedClipIds || (selectedClipIds.isEmpty() && clip.id == selectedClipId)
+                if (isSelected) {
+                    selectedClipIds.clear()
+                    selectedClipIds.add(clip.id)
+                    selectedClipId = clip.id
+                    onClipOpenRequested?.invoke(trackPos, clip)
+                    invalidate()
+                    return
                 } else {
                     selectedClipIds.add(clip.id)
                     selectedClipId = clip.id

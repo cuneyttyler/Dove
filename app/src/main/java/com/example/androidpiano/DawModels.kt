@@ -173,7 +173,7 @@ data class DawTrackState(
 class MultiTapDetector(
     private val onSingleTap: (Float, Float) -> Unit,
     private val onDoubleTap: (Float, Float) -> Unit,
-    private val onTripleTap: (Float, Float) -> Unit
+    private val onTripleTap: ((Float, Float) -> Unit)? = null
 ) {
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
     private var tapCount = 0
@@ -213,9 +213,14 @@ class MultiTapDetector(
         lastTapUpMs = android.os.SystemClock.uptimeMillis()
         lastX = x
         lastY = y
-        if (count >= 3) {
+        if (count >= 3 && onTripleTap != null) {
             tapCount = 0
-            onTripleTap(x, y)
+            onTripleTap.invoke(x, y)
+            return
+        }
+        if (count >= 2 && onTripleTap == null) {
+            tapCount = 0
+            onDoubleTap(x, y)
             return
         }
         val run = Runnable {
