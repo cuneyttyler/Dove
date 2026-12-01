@@ -70,6 +70,7 @@ class MainActivity : AppCompatActivity() {
     private var bpm = 120f
     private var currentProjectName = "Untitled"
     private var hasExistingProject = false
+    private var recoveryPromptPending = false
     private var currentWorkspaceTab = 0
     private var workspaceTabBeforeAuto = 0
     private var currentAutoParamIds: List<Int> = listOf(0, 1)
@@ -129,12 +130,11 @@ class MainActivity : AppCompatActivity() {
 
     private val autosaveTicker = object : Runnable {
         override fun run() {
-            if (tracks.isNotEmpty()) {
-                ProjectManager.saveAutosaveCheckpoint(this@MainActivity, currentProjectName, bpm, tracks)
-            }
+            triggerAutosave()
             uiHandler.postDelayed(this, 15000)
         }
     }
+    private val debouncedAutosaveRunnable = Runnable { triggerAutosave() }
 
     private val permLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -184,6 +184,8 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         val hadCrash = ProjectManager.hasCrashRecovery(this)
+        val pendingRecovery = if (hadCrash) ProjectManager.loadAutosaveCheckpoint(this) else null
+        recoveryPromptPending = (pendingRecovery != null)
         ProjectManager.markSessionActive(this, true)
 
         statusText = findViewById(R.id.statusText)
@@ -266,18 +268,17 @@ class MainActivity : AppCompatActivity() {
             }
         )
 
-        loadStarterTemplate()
-        pianoRoll.rangeStartStep = arrangementView.rangeStartStep
-        pianoRoll.rangeEndStep = arrangementView.rangeEndStep
-        AudioEngine.nativeSetLoop(
-            true,
-            arrangementView.rangeStartStep * 0.25,
-            arrangementView.rangeEndStep * 0.25
-        )
-
-        if (hadCrash) {
-            showCrashRecoveryDialog()
+        if (pendingRecovery != null) {
+            showCrashRecoveryDialog(pendingRecovery)
         } else {
+            loadStarterTemplate()
+            pianoRoll.rangeStartStep = arrangementView.rangeStartStep
+            pianoRoll.rangeEndStep = arrangementView.rangeEndStep
+            AudioEngine.nativeSetLoop(
+                true,
+                arrangementView.rangeStartStep * 0.25,
+                arrangementView.rangeEndStep * 0.25
+            )
             showStartupProjectDialog()
         }
     }
@@ -573,13 +574,14 @@ class MainActivity : AppCompatActivity() {
         return anchor
     }
 
-    private fun showThemedDialog(builder: AlertDialog.Builder) {
+    private fun showThemedDialog(builder: AlertDialog.Builder): AlertDialog {
         val dlg = builder.create()
         dlg.show()
         dlg.window?.setBackgroundDrawable(pillDrawable("#131822", "#334155", 16f))
         dlg.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(Color.parseColor("#38BDF8"))
         dlg.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(Color.parseColor("#94A3B8"))
         dlg.getButton(AlertDialog.BUTTON_NEUTRAL)?.setTextColor(Color.parseColor("#F59E0B"))
+        return dlg
     }
 
     private fun showQuantizeDialog(targets: List<Pair<DawTrackState, DawClip>>) {
@@ -688,30 +690,51 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    private fun showCrashRecoveryDialog() {
-        showThemedDialog(
+    private fun showCrashRecoveryDialog(recovered: ProjectManager.LoadedProject) {
+        val dlg = showThemedDialog(
             AlertDialog.Builder(this)
-                .setTitle("Recover Unsaved Session?")
-                .setMessage("Dove closed unexpectedly during your last session. Would you like to recover your latest autosave checkpoint?")
+                .setTitle("Recover Last Session?")
+                .setMessage("Dove closed unexpectedly during '${recovered.name}' (${recovered.trackSpecs.size} tracks, ${recovered.bpm.toInt()} BPM). Recover your last project?")
                 .setPositiveButton("Recover Checkpoint") { _, _ ->
-                    val loaded = ProjectManager.loadAutosaveCheckpoint(this)
-                    if (loaded != null) {
-                        val exists = File(ProjectManager.getProjectsDir(this), "${loaded.name}.dove").exists()
-                        applyLoadedProject(loaded, fromSavedFile = exists)
-                    } else {
-                        showStartupProjectDialog()
-                    }
+                    recoveryPromptPending = false
+                    val exists = File(ProjectManager.getProjectsDir(this), "${recovered.name}.dove").exists()
+                    applyLoadedProject(recovered, fromSavedFile = exists)
+                    triggerAutosave()
                 }
                 .setNegativeButton("Start Fresh") { _, _ ->
+                    recoveryPromptPending = false
+                    loadStarterTemplate()
+                    pianoRoll.rangeStartStep = arrangementView.rangeStartStep
+                    pianoRoll.rangeEndStep = arrangementView.rangeEndStep
+                    AudioEngine.nativeSetLoop(
+                        true,
+                        arrangementView.rangeStartStep * 0.25,
+                        arrangementView.rangeEndStep * 0.25
+                    )
                     showStartupProjectDialog()
                 }
         )
+        dlg.setCancelable(false)
+        dlg.setCanceledOnTouchOutside(false)
     }
 
     private fun triggerAutosave() {
-        if (tracks.isNotEmpty()) {
-            ProjectManager.saveAutosaveCheckpoint(this, currentProjectName, bpm, tracks)
-        }
+        if (recoveryPromptPending || tracks.isEmpty()) return
+        ProjectManager.saveAutosaveCheckpoint(
+            context = this,
+            name = currentProjectName,
+            bpm = bpm,
+            tracks = tracks,
+            rangeStartStep = arrangementView.rangeStartStep,
+            rangeEndStep = arrangementView.rangeEndStep,
+            selectedTrackIdx = selectedTrackIdx,
+            selectedClipId = selectedClipId,
+            masterVolume = masterVolume,
+            masterPan = 0.0f,
+            masterFxSlots = masterFxSlots,
+            masterFxEnabled = masterFxEnabled,
+            masterFxParams = masterFxParams
+        )
     }
 
     private fun loadStarterTemplate() {
@@ -765,6 +788,14 @@ class MainActivity : AppCompatActivity() {
             loadEmptyProject()
             dlg.dismiss()
         })
+        val lastCheckpoint = ProjectManager.loadAutosaveCheckpoint(this)?.takeIf { it.trackSpecs.isNotEmpty() }
+        if (lastCheckpoint != null) {
+            layout.addView(styledDialogBtn("Continue Last Session (${lastCheckpoint.name})", "#0F766E") {
+                val exists = File(ProjectManager.getProjectsDir(this), "${lastCheckpoint.name}.dove").exists()
+                applyLoadedProject(lastCheckpoint, fromSavedFile = exists)
+                dlg.dismiss()
+            })
+        }
         layout.addView(styledDialogBtn("Open Project from Folder...", "#1E293B") {
             dlg.dismiss()
             showOpenProjectDialog()
@@ -933,6 +964,8 @@ class MainActivity : AppCompatActivity() {
         undoStack.addLast(snap)
         redoStack.clear()
         updateUndoRedoUi()
+        uiHandler.removeCallbacks(debouncedAutosaveRunnable)
+        uiHandler.postDelayed(debouncedAutosaveRunnable, 400)
     }
 
     private fun performUndo() {
@@ -1043,9 +1076,11 @@ class MainActivity : AppCompatActivity() {
         }
         for ((sl, fxId, params) in proj.masterFx) {
             val fx = DawFx.values().firstOrNull { it.id == fxId } ?: continue
+            val enabled = proj.masterFxEnabled[sl] ?: true
             masterFxSlots[sl] = fx
+            masterFxEnabled[sl] = enabled
             masterFxParams[sl] = params.copyOf()
-            AudioEngine.nativeSetMasterFxSlot(sl, fx.id, true)
+            AudioEngine.nativeSetMasterFxSlot(sl, fx.id, enabled)
             for (p in 0 until 8) AudioEngine.nativeSetMasterFxParam(sl, p, params[p])
         }
 
@@ -1098,13 +1133,16 @@ class MainActivity : AppCompatActivity() {
             }
             for (sl in 0 until 8) {
                 t.fxSlots[sl] = DawFx.NONE
+                t.fxEnabled[sl] = true
                 AudioEngine.nativeSetFxSlot(t.index, sl, 0, false)
             }
             for ((slot, fxId, params) in spec.fx) {
                 val fx = DawFx.values().firstOrNull { it.id == fxId } ?: continue
+                val enabled = spec.fxEnabled[slot] ?: true
                 t.fxSlots[slot] = fx
+                t.fxEnabled[slot] = enabled
                 t.fxParams[slot] = params.copyOf()
-                AudioEngine.nativeSetFxSlot(t.index, slot, fx.id, true)
+                AudioEngine.nativeSetFxSlot(t.index, slot, fx.id, enabled)
                 for (p in 0 until 8) {
                     AudioEngine.nativeSetFxParam(t.index, slot, p, params[p])
                 }

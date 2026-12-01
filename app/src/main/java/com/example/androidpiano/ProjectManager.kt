@@ -60,15 +60,51 @@ object ProjectManager {
 
     fun loadAutosaveCheckpoint(context: Context): LoadedProject? {
         val f = autosaveFile(context)
-        return if (f.exists()) loadProjectFromFile(f) else null
+        if (f.exists()) {
+            loadProjectFromFile(f)?.let { return it }
+        }
+        val tmp = File(getProjectsDir(context), "autosave_checkpoint.dove.tmp")
+        return if (tmp.exists()) loadProjectFromFile(tmp) else null
     }
 
     fun clearCrashRecovery(context: Context) {
         sessionFlagFile(context).delete()
     }
 
-    fun saveAutosaveCheckpoint(context: Context, name: String, bpm: Float, tracks: List<DawTrackState>) {
-        saveProjectToFile(autosaveFile(context), name, bpm, tracks)
+    private fun writeFileAtomic(target: File, text: String) {
+        val tmp = File(target.parentFile, "${target.name}.tmp")
+        tmp.writeText(text)
+        if (target.exists()) target.delete()
+        if (!tmp.renameTo(target)) {
+            target.writeText(text)
+            tmp.delete()
+        }
+    }
+
+    fun saveAutosaveCheckpoint(
+        context: Context,
+        name: String,
+        bpm: Float,
+        tracks: List<DawTrackState>,
+        rangeStartStep: Int = 0,
+        rangeEndStep: Int = 64,
+        selectedTrackIdx: Int = 0,
+        selectedClipId: Long? = null,
+        masterVolume: Float = 1.0f,
+        masterPan: Float = 0.0f,
+        masterFxSlots: Array<DawFx>? = null,
+        masterFxEnabled: BooleanArray? = null,
+        masterFxParams: Array<FloatArray>? = null
+    ) {
+        val cleanName = name.ifBlank { "Untitled" }
+        writeFileAtomic(
+            autosaveFile(context),
+            serializeProjectJson(
+                cleanName, bpm, tracks, rangeStartStep, rangeEndStep,
+                selectedTrackIdx, selectedClipId, masterVolume, masterPan,
+                masterFxSlots, masterFxEnabled, masterFxParams
+            )
+        )
     }
 
     fun saveProject(
@@ -88,7 +124,8 @@ object ProjectManager {
     ): File {
         val safeName = name.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "Untitled" }
         val file = File(getProjectsDir(context), "$safeName.dove")
-        file.writeText(
+        writeFileAtomic(
+            file,
             serializeProjectJson(
                 safeName, bpm, tracks, rangeStartStep, rangeEndStep,
                 selectedTrackIdx, selectedClipId, masterVolume, masterPan,
@@ -253,7 +290,8 @@ object ProjectManager {
         val selectedClipId: Long? = null,
         val masterVolume: Float = 1.0f,
         val masterPan: Float = 0.0f,
-        val masterFx: List<Triple<Int, Int, FloatArray>> = emptyList()
+        val masterFx: List<Triple<Int, Int, FloatArray>> = emptyList(),
+        val masterFxEnabled: Map<Int, Boolean> = emptyMap()
     )
 
     data class LoadedTrackSpec(
@@ -273,7 +311,8 @@ object ProjectManager {
         val fx: List<Triple<Int, Int, FloatArray>>,
         val activeAutoParam: Int = 0,
         val automationLanes: Map<Int, MutableMap<Int, Float>> = emptyMap(),
-        val synthState: SynthState? = null
+        val synthState: SynthState? = null,
+        val fxEnabled: Map<Int, Boolean> = emptyMap()
     )
 
     fun loadProjectFromFile(file: File): LoadedProject? = parseProjectJson(file.readText())
@@ -298,16 +337,19 @@ object ProjectManager {
             val masterVol = root.optDouble("masterVolume", 1.0).toFloat()
             val masterPan = root.optDouble("masterPan", 0.0).toFloat()
             val mFxList = mutableListOf<Triple<Int, Int, FloatArray>>()
+            val mFxEnabledMap = mutableMapOf<Int, Boolean>()
             val mFxArr = root.optJSONArray("masterFx") ?: JSONArray()
             for (j in 0 until mFxArr.length()) {
                 val fj = mFxArr.getJSONObject(j)
+                val slot = fj.getInt("slot")
                 val pArr = fj.optJSONArray("params") ?: JSONArray()
                 val params = FloatArray(8) { idx ->
                     if (idx < pArr.length()) pArr.getDouble(idx).toFloat() else when (idx) {
                         6 -> 0f; 7 -> 4f / 7f; else -> 0.45f
                     }
                 }
-                mFxList.add(Triple(fj.getInt("slot"), fj.getInt("fxId"), params))
+                mFxList.add(Triple(slot, fj.getInt("fxId"), params))
+                mFxEnabledMap[slot] = fj.optBoolean("enabled", true)
             }
 
             val tArr = root.getJSONArray("tracks")
@@ -341,16 +383,19 @@ object ProjectManager {
                     if (notes.isNotEmpty()) clips.add(DawClip(System.nanoTime(), 0, 16, notes))
                 }
                 val fxList = mutableListOf<Triple<Int, Int, FloatArray>>()
+                val fxEnabledMap = mutableMapOf<Int, Boolean>()
                 val fxArr = tj.optJSONArray("fx") ?: JSONArray()
                 for (j in 0 until fxArr.length()) {
                     val fj = fxArr.getJSONObject(j)
+                    val slot = fj.getInt("slot")
                     val pArr = fj.optJSONArray("params") ?: JSONArray()
                     val params = FloatArray(8) { idx ->
                         if (idx < pArr.length()) pArr.getDouble(idx).toFloat() else when (idx) {
                             6 -> 0f; 7 -> 4f / 7f; else -> 0.45f
                         }
                     }
-                    fxList.add(Triple(fj.getInt("slot"), fj.getInt("fxId"), params))
+                    fxList.add(Triple(slot, fj.getInt("fxId"), params))
+                    fxEnabledMap[slot] = fj.optBoolean("enabled", true)
                 }
                 val autoMap = mutableMapOf<Int, MutableMap<Int, Float>>()
                 val autoObj = tj.optJSONObject("automationLanes")
@@ -454,11 +499,12 @@ object ProjectManager {
                         fx = fxList,
                         activeAutoParam = tj.optInt("activeAutoParam", 0),
                         automationLanes = autoMap,
-                        synthState = synthState
+                        synthState = synthState,
+                        fxEnabled = fxEnabledMap
                     )
                 )
             }
-            LoadedProject(name, bpm, specs, rangeStart, rangeEnd, selTrack, selClip, masterVol, masterPan, mFxList)
+            LoadedProject(name, bpm, specs, rangeStart, rangeEnd, selTrack, selClip, masterVol, masterPan, mFxList, mFxEnabledMap)
         } catch (_: Exception) {
             null
         }
