@@ -326,14 +326,22 @@ oboe::DataCallbackResult DoveEngine::onAudioReady(
         }
     }
 
+    int iso = mIsolatedTrack.load(std::memory_order_relaxed);
     bool anySolo = false;
-    for (const auto& t : mTracks) {
-        if (t.active && t.solo) { anySolo = true; break; }
+    if (iso < 0) {
+        for (const auto& t : mTracks) {
+            if (t.active && t.solo) { anySolo = true; break; }
+        }
     }
 
     for (int t = 0; t < kMaxTracks; ++t) {
         auto& track = mTracks[t];
-        if (!track.active || track.mute || (anySolo && !track.solo)) continue;
+        if (!track.active) continue;
+        if (iso >= 0) {
+            if (t != iso) continue;
+        } else {
+            if (track.mute || (anySolo && !track.solo)) continue;
+        }
 
         std::fill(mTrackL.begin(), mTrackL.begin() + frames, 0.0f);
         std::fill(mTrackR.begin(), mTrackR.begin() + frames, 0.0f);
@@ -399,10 +407,12 @@ void DoveEngine::onErrorAfterClose(oboe::AudioStream* /*audioStream*/, oboe::Res
     if (error == oboe::Result::ErrorDisconnected) start();
 }
 
-void DoveEngine::renderOffline(float* outInterleaved, int32_t totalFrames, int targetSampleRate) {
+void DoveEngine::renderOffline(float* outInterleaved, int32_t totalFrames, int targetSampleRate,
+                               double startBeat, int isolatedTrackIdx) {
     int savedSr = mSampleRate;
     bool savedPlaying = mPlaying.load(std::memory_order_relaxed);
     bool savedLoop = mLooping.load(std::memory_order_relaxed);
+    bool savedMetro = mMetronome.load(std::memory_order_relaxed);
     double savedBeat = mPlayheadBeat.load(std::memory_order_relaxed);
 
     mSampleRate = targetSampleRate;
@@ -410,7 +420,10 @@ void DoveEngine::renderOffline(float* outInterleaved, int32_t totalFrames, int t
         t.synth.allNotesOff();
         t.sampler.allNotesOff();
     }
-    mPlayheadBeat.store(0.0, std::memory_order_relaxed);
+    mIsolatedTrack.store(isolatedTrackIdx, std::memory_order_relaxed);
+    mMetronome.store(false, std::memory_order_relaxed);
+    mMetronomeEnv = 0.0f;
+    mPlayheadBeat.store(startBeat, std::memory_order_relaxed);
     mLooping.store(false, std::memory_order_relaxed);
     mPlaying.store(true, std::memory_order_relaxed);
 
@@ -422,6 +435,12 @@ void DoveEngine::renderOffline(float* outInterleaved, int32_t totalFrames, int t
         pos += chunk;
     }
 
+    for (auto& t : mTracks) {
+        t.synth.allNotesOff();
+        t.sampler.allNotesOff();
+    }
+    mIsolatedTrack.store(-1, std::memory_order_relaxed);
+    mMetronome.store(savedMetro, std::memory_order_relaxed);
     mPlaying.store(savedPlaying, std::memory_order_relaxed);
     mLooping.store(savedLoop, std::memory_order_relaxed);
     mPlayheadBeat.store(savedBeat, std::memory_order_relaxed);

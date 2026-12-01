@@ -14,6 +14,7 @@ class PianoRollView @JvmOverloads constructor(
 ) : View(context, attrs) {
 
     var onGridChanged: (() -> Unit)? = null
+    var onBeforeTouchMutate: (() -> Unit)? = null
     var onClipSelectionChanged: ((DawClip?) -> Unit)? = null
 
     var automationMode = false
@@ -173,6 +174,11 @@ class PianoRollView @JvmOverloads constructor(
         val gridW = (width - gridLeft).coerceAtLeast(1f)
         if (event.action == MotionEvent.ACTION_DOWN || (automationMode && event.action == MotionEvent.ACTION_MOVE)) {
             val step = (((event.x - gridLeft) / gridW) * totalSteps).toInt().coerceIn(0, totalSteps - 1)
+            if (event.action == MotionEvent.ACTION_DOWN) {
+                if (automationMode) {
+                    onBeforeTouchMutate?.invoke()
+                }
+            }
             if (automationMode) {
                 val valNorm = (1f - (event.y / height)).coerceIn(0f, 1f)
                 val lane = t.automationLanes.getOrPut(t.activeAutoParam) { mutableMapOf() }
@@ -193,6 +199,7 @@ class PianoRollView @JvmOverloads constructor(
                     return true
                 }
 
+                onBeforeTouchMutate?.invoke()
                 val targetClip = clickedClip ?: run {
                     // Tapped outside any clip: create a 1-bar clip at snapped bar and select it
                     val barStart = (step / 16) * 16

@@ -116,7 +116,8 @@ public:
 
     int getSampleRate() const { return mSampleRate; }
     int getFramesPerBurst() const { return mFramesPerBurst; }
-    void renderOffline(float* outInterleaved, int32_t totalFrames, int targetSampleRate);
+    void renderOffline(float* outInterleaved, int32_t totalFrames, int targetSampleRate,
+                       double startBeat = 0.0, int isolatedTrackIdx = -1);
 
     oboe::DataCallbackResult onAudioReady(
         oboe::AudioStream* audioStream,
@@ -151,6 +152,7 @@ private:
     std::atomic<bool> mRecording{false};
     std::atomic<bool> mMetronome{true};
     std::atomic<bool> mLooping{true};
+    std::atomic<int> mIsolatedTrack{-1};
     std::atomic<float> mBpm{120.0f};
     std::atomic<double> mPlayheadBeat{0.0};
     double mLoopStart = 0.0;

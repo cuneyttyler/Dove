@@ -28,6 +28,7 @@ class RotaryKnobView @JvmOverloads constructor(
         set(v) { field = v; invalidate() }
 
     var onValueChanged: ((Float) -> Unit)? = null
+    var onDragStart: (() -> Unit)? = null
     var onLongTap: ((View) -> Unit)? = null
 
     private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -70,6 +71,7 @@ class RotaryKnobView @JvmOverloads constructor(
     private val arcRect = RectF()
     private var dragStartY = 0f
     private var dragStartVal = 0f
+    private var dragStartedEmitted = false
 
     private val gestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onLongPress(e: MotionEvent) {
@@ -112,12 +114,17 @@ class RotaryKnobView @JvmOverloads constructor(
                 parent?.requestDisallowInterceptTouchEvent(true)
                 dragStartY = event.y
                 dragStartVal = value
+                dragStartedEmitted = false
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
                 val dy = dragStartY - event.y
                 val newVal = (dragStartVal + dy / 180f).coerceIn(0f, 1f)
                 if (newVal != value) {
+                    if (!dragStartedEmitted) {
+                        dragStartedEmitted = true
+                        onDragStart?.invoke()
+                    }
                     value = newVal
                     onValueChanged?.invoke(value)
                 }

@@ -23,6 +23,7 @@ class EnvelopeView @JvmOverloads constructor(
         set(v) { field = v; linePaint.color = v; invalidate() }
 
     var onAdsrChanged: ((a: Float, d: Float, s: Float, r: Float) -> Unit)? = null
+    var onDragStart: (() -> Unit)? = null
 
     private val bgPaint = Paint().apply { color = Color.parseColor("#0B0F17") }
     private val gridPaint = Paint().apply { color = Color.parseColor("#1E293B"); strokeWidth = 2f }
@@ -35,6 +36,7 @@ class EnvelopeView @JvmOverloads constructor(
     private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#94A3B8"); textSize = 20f }
     private val path = Path()
     private var draggingNode = -1 // 0=A, 1=D/S, 2=R
+    private var dragStartedEmitted = false
 
     fun setAdsr(a: Float, d: Float, s: Float, r: Float) {
         attack = a.coerceIn(0f, 1f)
@@ -88,6 +90,7 @@ class EnvelopeView @JvmOverloads constructor(
             MotionEvent.ACTION_DOWN -> {
                 parent?.requestDisallowInterceptTouchEvent(true)
                 val xNorm = ((event.x - pad) / usableW).coerceIn(0f, 1f)
+                dragStartedEmitted = false
                 draggingNode = when {
                     xNorm < 0.30f -> 0
                     xNorm < 0.65f -> 1
@@ -96,6 +99,10 @@ class EnvelopeView @JvmOverloads constructor(
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
+                if (!dragStartedEmitted) {
+                    dragStartedEmitted = true
+                    onDragStart?.invoke()
+                }
                 val xNorm = ((event.x - pad) / usableW).coerceIn(0f, 1f)
                 val yNorm = (1f - (event.y - pad) / usableH).coerceIn(0f, 1f)
                 when (draggingNode) {

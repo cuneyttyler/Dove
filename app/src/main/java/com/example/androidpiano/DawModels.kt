@@ -104,6 +104,11 @@ object AutomationParams {
         "Osc 2 Level",
         "LFO 1 Rate"
     )
+
+    fun idsForEngine(type: DawEngineType): List<Int> = when (type) {
+        DawEngineType.POLYSYNTH -> (0 until names.size).toList()
+        else -> listOf(0, 1)
+    }
 }
 
 data class DawClip(

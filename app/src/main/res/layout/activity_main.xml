@@ -114,16 +114,47 @@
             android:layout_height="34dp"
             android:layout_marginStart="6dp"
             android:backgroundTint="#1E293B"
+            android:minWidth="0dp"
+            android:paddingHorizontal="10dp"
             android:text="Keys"
             android:textColor="#38BDF8"
             android:textSize="11sp" />
+
+        <Button
+            android:id="@+id/btnUndo"
+            android:layout_width="36dp"
+            android:layout_height="34dp"
+            android:layout_marginStart="6dp"
+            android:backgroundTint="#1E293B"
+            android:enabled="false"
+            android:minWidth="0dp"
+            android:padding="0dp"
+            android:text="↶"
+            android:textColor="#64748B"
+            android:textSize="15sp" />
+
+        <Button
+            android:id="@+id/btnRedo"
+            android:layout_width="36dp"
+            android:layout_height="34dp"
+            android:layout_marginStart="3dp"
+            android:backgroundTint="#1E293B"
+            android:enabled="false"
+            android:minWidth="0dp"
+            android:padding="0dp"
+            android:text="↷"
+            android:textColor="#64748B"
+            android:textSize="15sp" />
 
         <TextView
             android:id="@+id/statusText"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
+            android:ellipsize="end"
             android:gravity="end"
+            android:maxLines="1"
+            android:paddingStart="6dp"
             android:text="Oboe | MIDI"
             android:textColor="#94A3B8"
             android:textSize="11sp" />
@@ -140,7 +171,7 @@
         <!-- Column 1: Collapsible Browser (Instruments & Effects) -->
         <LinearLayout
             android:id="@+id/browserColumn"
-            android:layout_width="205dp"
+            android:layout_width="180dp"
             android:layout_height="match_parent"
             android:layout_marginEnd="6dp"
             android:background="#11141E"
@@ -159,9 +190,11 @@
                     android:layout_height="34dp"
                     android:layout_weight="1"
                     android:backgroundTint="#6D28D9"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="4dp"
                     android:text="Instruments"
                     android:textColor="#FFFFFF"
-                    android:textSize="11sp" />
+                    android:textSize="10.5sp" />
 
                 <Button
                     android:id="@+id/btnBrowserFx"
@@ -170,9 +203,11 @@
                     android:layout_marginStart="4dp"
                     android:layout_weight="1"
                     android:backgroundTint="#1E293B"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="4dp"
                     android:text="Effects"
                     android:textColor="#CBD5E1"
-                    android:textSize="11sp" />
+                    android:textSize="10.5sp" />
             </LinearLayout>
 
             <TextView
@@ -199,7 +234,7 @@
         <!-- Column 2: Track List -->
         <LinearLayout
             android:id="@+id/trackViewColumn"
-            android:layout_width="245dp"
+            android:layout_width="226dp"
             android:layout_height="match_parent"
             android:background="#11141E"
             android:orientation="vertical"
@@ -246,111 +281,133 @@
             android:orientation="vertical"
             android:padding="6dp">
 
-            <LinearLayout
+            <HorizontalScrollView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingBottom="6dp">
+                android:fillViewport="true"
+                android:paddingBottom="6dp"
+                android:scrollbars="none">
 
-                <Button
-                    android:id="@+id/tabArrangement"
+                <LinearLayout
                     android:layout_width="wrap_content"
-                    android:layout_height="34dp"
-                    android:backgroundTint="#6D28D9"
-                    android:text="Track View"
-                    android:textColor="#FFFFFF"
-                    android:textSize="11sp" />
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
 
-                <Button
-                    android:id="@+id/tabSequencer"
-                    android:layout_width="wrap_content"
-                    android:layout_height="34dp"
-                    android:layout_marginStart="4dp"
-                    android:backgroundTint="#1E293B"
-                    android:text="Piano Roll"
-                    android:textColor="#CBD5E1"
-                    android:textSize="11sp" />
+                    <Button
+                        android:id="@+id/tabArrangement"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:backgroundTint="#6D28D9"
+                        android:minWidth="0dp"
+                        android:paddingHorizontal="10dp"
+                        android:text="Track View"
+                        android:textColor="#FFFFFF"
+                        android:textSize="11sp" />
 
-                <Button
-                    android:id="@+id/tabInstrument"
-                    android:layout_width="wrap_content"
-                    android:layout_height="34dp"
-                    android:layout_marginStart="4dp"
-                    android:backgroundTint="#1E293B"
-                    android:text="VST / Sound"
-                    android:textColor="#CBD5E1"
-                    android:textSize="11sp" />
+                    <Button
+                        android:id="@+id/tabSequencer"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:layout_marginStart="4dp"
+                        android:backgroundTint="#1E293B"
+                        android:minWidth="0dp"
+                        android:paddingHorizontal="10dp"
+                        android:text="Piano Roll"
+                        android:textColor="#CBD5E1"
+                        android:textSize="11sp" />
 
-                <Button
-                    android:id="@+id/tabFx"
-                    android:layout_width="wrap_content"
-                    android:layout_height="34dp"
-                    android:layout_marginStart="4dp"
-                    android:backgroundTint="#1E293B"
-                    android:text="Track FX"
-                    android:textColor="#CBD5E1"
-                    android:textSize="11sp" />
+                    <Button
+                        android:id="@+id/tabInstrument"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:layout_marginStart="4dp"
+                        android:backgroundTint="#1E293B"
+                        android:minWidth="0dp"
+                        android:paddingHorizontal="10dp"
+                        android:text="VST / Sound"
+                        android:textColor="#CBD5E1"
+                        android:textSize="11sp" />
 
-                <View
-                    android:layout_width="0dp"
-                    android:layout_height="1dp"
-                    android:layout_weight="1" />
+                    <Button
+                        android:id="@+id/tabFx"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:layout_marginStart="4dp"
+                        android:backgroundTint="#1E293B"
+                        android:minWidth="0dp"
+                        android:paddingHorizontal="10dp"
+                        android:text="Track FX"
+                        android:textColor="#CBD5E1"
+                        android:textSize="11sp" />
 
-                <Spinner
-                    android:id="@+id/spinnerGridSize"
-                    android:layout_width="wrap_content"
-                    android:layout_height="34dp"
-                    android:backgroundTint="#38BDF8" />
+                    <View
+                        android:layout_width="0dp"
+                        android:layout_height="1dp"
+                        android:layout_weight="1" />
 
-                <Button
-                    android:id="@+id/btnZoomOut"
-                    android:layout_width="34dp"
-                    android:layout_height="34dp"
-                    android:layout_marginStart="4dp"
-                    android:backgroundTint="#1E293B"
-                    android:padding="0dp"
-                    android:text="−"
-                    android:textColor="#FFFFFF" />
+                    <Spinner
+                        android:id="@+id/spinnerGridSize"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:backgroundTint="#38BDF8" />
 
-                <Button
-                    android:id="@+id/btnZoomIn"
-                    android:layout_width="34dp"
-                    android:layout_height="34dp"
-                    android:layout_marginStart="2dp"
-                    android:backgroundTint="#1E293B"
-                    android:padding="0dp"
-                    android:text="+"
-                    android:textColor="#FFFFFF" />
+                    <Button
+                        android:id="@+id/btnZoomOut"
+                        android:layout_width="32dp"
+                        android:layout_height="34dp"
+                        android:layout_marginStart="4dp"
+                        android:backgroundTint="#1E293B"
+                        android:minWidth="0dp"
+                        android:padding="0dp"
+                        android:text="−"
+                        android:textColor="#FFFFFF" />
 
-                <Spinner
-                    android:id="@+id/spinnerAutoParam"
-                    android:layout_width="wrap_content"
-                    android:layout_height="34dp"
-                    android:backgroundTint="#F59E0B"
-                    android:visibility="gone" />
+                    <Button
+                        android:id="@+id/btnZoomIn"
+                        android:layout_width="32dp"
+                        android:layout_height="34dp"
+                        android:layout_marginStart="2dp"
+                        android:backgroundTint="#1E293B"
+                        android:minWidth="0dp"
+                        android:padding="0dp"
+                        android:text="+"
+                        android:textColor="#FFFFFF" />
 
-                <Button
-                    android:id="@+id/btnAutoToggle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="34dp"
-                    android:backgroundTint="#1E293B"
-                    android:text="Mode: Notes"
-                    android:textColor="#F59E0B"
-                    android:textSize="11sp"
-                    android:visibility="gone" />
+                    <Spinner
+                        android:id="@+id/spinnerAutoParam"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:backgroundTint="#F59E0B"
+                        android:visibility="gone" />
 
-                <Button
-                    android:id="@+id/btnClearRoll"
-                    android:layout_width="wrap_content"
-                    android:layout_height="34dp"
-                    android:layout_marginStart="4dp"
-                    android:backgroundTint="#1E293B"
-                    android:text="Clear"
-                    android:textColor="#EF4444"
-                    android:textSize="11sp"
-                    android:visibility="gone" />
-            </LinearLayout>
+                    <Button
+                        android:id="@+id/btnAutoToggle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:layout_marginStart="4dp"
+                        android:backgroundTint="#1E293B"
+                        android:minWidth="0dp"
+                        android:paddingHorizontal="10dp"
+                        android:text="Notes"
+                        android:textColor="#F59E0B"
+                        android:textSize="11sp"
+                        android:visibility="gone" />
+
+                    <Button
+                        android:id="@+id/btnClearRoll"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:layout_marginStart="4dp"
+                        android:backgroundTint="#1E293B"
+                        android:minWidth="0dp"
+                        android:paddingHorizontal="10dp"
+                        android:text="Clear"
+                        android:textColor="#EF4444"
+                        android:textSize="11sp"
+                        android:visibility="gone" />
+                </LinearLayout>
+            </HorizontalScrollView>
 
             <FrameLayout
                 android:id="@+id/workspaceContainer"

@@ -81,4 +81,11 @@ object AudioEngine {
     external fun nativeGetFramesPerBurst(): Int
     external fun nativeGetActiveVoices(): Int
     external fun nativeRenderOffline(outStereo: FloatArray, numFrames: Int, sampleRate: Int)
+    external fun nativeRenderOfflineEx(
+        outStereo: FloatArray,
+        numFrames: Int,
+        sampleRate: Int,
+        startBeat: Double,
+        isolatedTrackIdx: Int
+    )
 }

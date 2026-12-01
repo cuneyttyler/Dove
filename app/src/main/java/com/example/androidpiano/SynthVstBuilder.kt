@@ -19,15 +19,18 @@ object SynthVstBuilder {
     private var activeTab = 0 // 0=Presets&Osc, 1=Filter&Env, 2=LFO&Mod, 3=Arp&FX
     private var selectedCategory = "Pad"
     private var openAutomationCb: ((Int) -> Unit)? = null
+    private var beforeEditCb: (() -> Unit)? = null
 
     fun build(
         context: Context,
         parent: LinearLayout,
         track: DawTrackState,
         onOpenAutomation: ((Int) -> Unit)? = null,
+        onBeforeEdit: (() -> Unit)? = null,
         onPresetApplied: () -> Unit
     ) {
         openAutomationCb = onOpenAutomation ?: openAutomationCb
+        beforeEditCb = onBeforeEdit ?: beforeEditCb
         parent.removeAllViews()
         val s = track.synth
 
@@ -78,7 +81,7 @@ object SynthVstBuilder {
                 )
                 setOnClickListener {
                     activeTab = idx
-                    build(context, parent, track, openAutomationCb, onPresetApplied)
+                    build(context, parent, track, openAutomationCb, beforeEditCb, onPresetApplied)
                 }
             }
             tabBar.addView(btn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, 72).apply { marginEnd = 8 })
@@ -124,7 +127,7 @@ object SynthVstBuilder {
                 )
                 setOnClickListener {
                     selectedCategory = cat
-                    build(context, parent, track, openAutomationCb, onPresetApplied)
+                    build(context, parent, track, openAutomationCb, beforeEditCb, onPresetApplied)
                 }
             }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, 64).apply { marginEnd = 6 })
         }
@@ -147,9 +150,10 @@ object SynthVstBuilder {
                     10f
                 )
                 setOnClickListener {
+                    beforeEditCb?.invoke()
                     SynthPresets.applyPreset(track, p)
                     onPresetApplied()
-                    build(context, parent, track, openAutomationCb, onPresetApplied)
+                    build(context, parent, track, openAutomationCb, beforeEditCb, onPresetApplied)
                 }
             }
             presetGrid.addView(b, GridLayout.LayoutParams().apply {
@@ -266,6 +270,7 @@ object SynthVstBuilder {
             title = "Volume Env"
             strokeColor = Color.parseColor("#38BDF8")
             setAdsr(s.volAttack, s.volDecay, s.volSustain, s.volRelease)
+            onDragStart = { beforeEditCb?.invoke() }
         }
         val vA = makeKnob(context, "Atk", s.volAttack, "#38BDF8") {
             s.volAttack = it; AudioEngine.nativeSetSynthParam(track.index, 15, it)
@@ -299,6 +304,7 @@ object SynthVstBuilder {
             title = "Mod Env"
             strokeColor = Color.parseColor("#F59E0B")
             setAdsr(s.modAttack, s.modDecay, s.modSustain, s.modRelease)
+            onDragStart = { beforeEditCb?.invoke() }
         }
         val mA = makeKnob(context, "Atk", s.modAttack, "#F59E0B") {
             s.modAttack = it; AudioEngine.nativeSetSynthParam(track.index, 19, it)
@@ -342,6 +348,7 @@ object SynthVstBuilder {
             setTextColor(Color.WHITE)
             background = cardDrawable(if (s.lfo1Enabled) "#6D28D9" else "#1E2334", if (s.lfo1Enabled) "#A78BFA" else "#475569", 10f)
             setOnClickListener {
+                beforeEditCb?.invoke()
                 s.lfo1Enabled = !s.lfo1Enabled
                 AudioEngine.nativeSetSynthParam(track.index, 32, if (s.lfo1Enabled) 1f else 0f)
                 build(context, parent, track) {}
@@ -368,6 +375,7 @@ object SynthVstBuilder {
             setTextColor(Color.WHITE)
             background = cardDrawable(if (s.lfo2Enabled) "#6D28D9" else "#1E2334", if (s.lfo2Enabled) "#A78BFA" else "#475569", 10f)
             setOnClickListener {
+                beforeEditCb?.invoke()
                 s.lfo2Enabled = !s.lfo2Enabled
                 AudioEngine.nativeSetSynthParam(track.index, 33, if (s.lfo2Enabled) 1f else 0f)
                 build(context, parent, track) {}
@@ -432,6 +440,7 @@ object SynthVstBuilder {
             setTextColor(Color.WHITE)
             background = cardDrawable(if (s.arpEnabled) "#6D28D9" else "#1E2334", if (s.arpEnabled) "#A78BFA" else "#334155", 10f)
             setOnClickListener {
+                beforeEditCb?.invoke()
                 s.arpEnabled = !s.arpEnabled
                 AudioEngine.nativeSetSynthParam(track.index, 27, if (s.arpEnabled) 1f else 0f)
                 build(context, parent, track) {}
@@ -521,6 +530,7 @@ object SynthVstBuilder {
             this.label = label
             this.value = initVal
             this.accentColor = Color.parseColor(colorHex)
+            this.onDragStart = { beforeEditCb?.invoke() }
             this.onValueChanged = onChange
         }
     }
@@ -537,6 +547,7 @@ object SynthVstBuilder {
             this.label = label
             this.value = initVal
             this.accentColor = Color.parseColor(colorHex)
+            this.onDragStart = { beforeEditCb?.invoke() }
             this.onValueChanged = onChange
             this.onLongTap = { anchor ->
                 val popup = PopupMenu(context, anchor)
@@ -569,6 +580,7 @@ object SynthVstBuilder {
             this.value = initVal
             this.accentColor = Color.parseColor(colorHex)
             this.modBadge = activeSlot?.let { SynthPresets.modSources[s.modSources[it]] }
+            this.onDragStart = { beforeEditCb?.invoke() }
             this.onValueChanged = onChange
             this.onLongTap = { anchor ->
                 val popup = PopupMenu(context, anchor)
@@ -623,11 +635,16 @@ object SynthVstBuilder {
             setPadding(0, 12, 8, 0)
         })
         row.addView(Spinner(context).apply {
+            var lastSel = selected.coerceIn(0, options.size - 1)
             adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, options)
-            setSelection(selected.coerceIn(0, options.size - 1))
+            setSelection(lastSel)
             onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                 override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
-                    onSelect(pos)
+                    if (pos != lastSel) {
+                        lastSel = pos
+                        beforeEditCb?.invoke()
+                        onSelect(pos)
+                    }
                 }
                 override fun onNothingSelected(p: AdapterView<*>?) {}
             }

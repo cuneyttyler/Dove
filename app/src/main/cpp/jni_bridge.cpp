@@ -263,4 +263,15 @@ Java_com_example_androidpiano_AudioEngine_nativeRenderOffline(
     }
 }
 
+JNIEXPORT void JNICALL
+Java_com_example_androidpiano_AudioEngine_nativeRenderOfflineEx(
+    JNIEnv* env, jobject, jfloatArray outStereo, jint numFrames, jint sampleRate,
+    jdouble startBeat, jint isolatedTrackIdx) {
+    jfloat* ptr = env->GetFloatArrayElements(outStereo, nullptr);
+    if (ptr) {
+        gEngine.renderOffline(ptr, numFrames, sampleRate, startBeat, isolatedTrackIdx);
+        env->ReleaseFloatArrayElements(outStereo, ptr, 0);
+    }
+}
+
 } // extern "C"

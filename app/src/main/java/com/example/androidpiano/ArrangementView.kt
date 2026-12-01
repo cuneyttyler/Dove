@@ -26,15 +26,21 @@ class ArrangementView @JvmOverloads constructor(
         set(v) { field = v; invalidate() }
     var gridStepSize: Int = 16 // 4=1/4 bar, 8=1/2 bar, 16=1 bar, 32=2 bars
         set(v) { field = v.coerceIn(4, 32); invalidate() }
+    var rangeStartStep: Int = 0
+        set(v) { field = v.coerceIn(0, (rangeEndStep - 4).coerceAtLeast(0)); invalidate() }
+    var rangeEndStep: Int = 64
+        set(v) { field = v.coerceIn(rangeStartStep + 4, totalBars * 16); invalidate() }
 
     var onSelectionChanged: ((trackPos: Int, clip: DawClip?) -> Unit)? = null
     var onClipOpenRequested: ((trackPos: Int, clip: DawClip) -> Unit)? = null
     var onCreateClipRequested: ((trackPos: Int, startStep: Int, lengthSteps: Int) -> DawClip?)? = null
     var onClipLongPressed: ((trackPos: Int, clip: DawClip, touchX: Float, touchY: Float) -> Unit)? = null
     var onEmptyLongPressed: ((trackPos: Int, snappedStep: Int, touchX: Float, touchY: Float) -> Unit)? = null
+    var onRangeChanged: ((startStep: Int, endStep: Int) -> Unit)? = null
+    var onBeforeMutate: (() -> Unit)? = null
 
     private val totalBars = 16
-    private val headerH = 42f
+    private val headerH = 44f
     private var barWidthPx = 210f
     private var rowHeightPx = 124f
     private var scrollX = 0f
@@ -43,6 +49,7 @@ class ArrangementView @JvmOverloads constructor(
     private var prevTwoFingerX = 0f
     private var prevTwoFingerY = 0f
     private var isTwoFingerPanning = false
+    private var draggingRangeMarker = 0 // 0=none, 1=start, 2=end
 
     private val bgPaint = Paint().apply { color = Color.parseColor("#0B0E14") }
     private val headerPaint = Paint().apply { color = Color.parseColor("#131822") }
@@ -58,6 +65,15 @@ class ArrangementView @JvmOverloads constructor(
     }
     private val noteMiniPaint = Paint().apply { color = Color.parseColor("#FFFFFF"); strokeWidth = 3f }
     private val playheadPaint = Paint().apply { color = Color.parseColor("#EF4444"); strokeWidth = 4f }
+    private val dimOutsidePaint = Paint().apply { color = Color.argb(95, 0, 0, 0) }
+    private val rangeSpanPaint = Paint().apply { color = Color.argb(55, 56, 189, 248) }
+    private val startMarkerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#38BDF8"); strokeWidth = 3.5f }
+    private val endMarkerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F59E0B"); strokeWidth = 3.5f }
+    private val markerTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#0B0E14")
+        textSize = 18f
+        isFakeBoldText = true
+    }
     private val clipRect = RectF()
 
     fun zoomBy(factor: Float) {
@@ -195,13 +211,36 @@ class ArrangementView @JvmOverloads constructor(
             }
         }
 
-        // Bar Header on top
+        // Bar Header on top + Range Locators
+        val rStartX = rangeStartStep * stepW - scrollX
+        val rEndX = rangeEndStep * stepW - scrollX
+        if (rStartX > 0f) {
+            canvas.drawRect(0f, headerH, rStartX.coerceAtMost(w), h, dimOutsidePaint)
+        }
+        if (rEndX < w) {
+            canvas.drawRect(rEndX.coerceAtLeast(0f), headerH, w, h, dimOutsidePaint)
+        }
+
         canvas.drawRect(0f, 0f, w, headerH, headerPaint)
+        canvas.drawRect(rStartX.coerceIn(0f, w), 0f, rEndX.coerceIn(0f, w), 12f, rangeSpanPaint)
         for (b in 0 until totalBars) {
             val x = b * barWidthPx - scrollX
             if (x < -barWidthPx || x > w) continue
             canvas.drawLine(x, 0f, x, headerH, barLinePaint)
-            canvas.drawText("Bar ${b + 1}", x + 8f, 27f, textPaint)
+            canvas.drawText("Bar ${b + 1}", x + 8f, 30f, textPaint)
+        }
+
+        // Start Marker Flag & Line
+        if (rStartX in -30f..(w + 30f)) {
+            canvas.drawLine(rStartX, 0f, rStartX, h, startMarkerPaint)
+            canvas.drawRoundRect(rStartX, 2f, rStartX + 26f, 24f, 4f, 4f, startMarkerPaint)
+            canvas.drawText("S", rStartX + 7f, 19f, markerTextPaint)
+        }
+        // End Marker Flag & Line
+        if (rEndX in -30f..(w + 30f)) {
+            canvas.drawLine(rEndX, 0f, rEndX, h, endMarkerPaint)
+            canvas.drawRoundRect(rEndX - 26f, 2f, rEndX, 24f, 4f, 4f, endMarkerPaint)
+            canvas.drawText("E", rEndX - 19f, 19f, markerTextPaint)
         }
 
         // Playhead
@@ -211,10 +250,17 @@ class ArrangementView @JvmOverloads constructor(
         }
     }
 
+    private fun beatSnappedStepAtX(x: Float): Int {
+        val raw = ((x + scrollX) / (barWidthPx / 16f))
+        val snapped = Math.round(raw / 4f) * 4
+        return snapped.coerceIn(0, totalBars * 16)
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         scaleDetector.onTouchEvent(event)
 
         if (event.pointerCount >= 2) {
+            draggingRangeMarker = 0
             val midX = (event.getX(0) + event.getX(1)) * 0.5f
             val midY = (event.getY(0) + event.getY(1)) * 0.5f
             if (!isTwoFingerPanning) {
@@ -232,8 +278,48 @@ class ArrangementView @JvmOverloads constructor(
             return true
         }
 
-        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
-            isTwoFingerPanning = false
+        val stepW = barWidthPx / 16f
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                if (event.y <= headerH + 14f) {
+                    val sX = rangeStartStep * stepW - scrollX
+                    val eX = rangeEndStep * stepW - scrollX
+                    val dStart = kotlin.math.abs(event.x - sX)
+                    val dEnd = kotlin.math.abs(event.x - eX)
+                    draggingRangeMarker = if (dStart <= dEnd) 1 else 2
+                    onBeforeMutate?.invoke()
+                    val step = beatSnappedStepAtX(event.x)
+                    if (draggingRangeMarker == 1) {
+                        rangeStartStep = step.coerceIn(0, rangeEndStep - 4)
+                    } else {
+                        rangeEndStep = step.coerceIn(rangeStartStep + 4, totalBars * 16)
+                    }
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    invalidate()
+                    return true
+                }
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (draggingRangeMarker != 0) {
+                    val step = beatSnappedStepAtX(event.x)
+                    if (draggingRangeMarker == 1) {
+                        rangeStartStep = step.coerceIn(0, rangeEndStep - 4)
+                    } else {
+                        rangeEndStep = step.coerceIn(rangeStartStep + 4, totalBars * 16)
+                    }
+                    invalidate()
+                    return true
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                isTwoFingerPanning = false
+                if (draggingRangeMarker != 0) {
+                    draggingRangeMarker = 0
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    onRangeChanged?.invoke(rangeStartStep, rangeEndStep)
+                    return true
+                }
+            }
         }
 
         gestureDetector.onTouchEvent(event)
