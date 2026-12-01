@@ -1,0 +1,237 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#0F1115"
+    android:orientation="vertical"
+    android:padding="6dp">
+
+    <!-- Top Status Bar -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingBottom="4dp">
+
+        <Button
+            android:id="@+id/btnLoadIns"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:backgroundTint="#1E88E5"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:paddingHorizontal="12dp"
+            android:text="Load .ins"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/tvInsStatus"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
+            android:layout_weight="1.2"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="No .ins loaded (built-in synth)"
+            android:textColor="#FFB74D"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvMidiStatus"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="USB MIDI: Waiting..."
+            android:textColor="#4FC3F7"
+            android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/tvNoteReadout"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:minWidth="115dp"
+            android:text="--"
+            android:textColor="#E0E6F0"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvEngineStats"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:text="48kHz • 0v"
+            android:textColor="#8A94A6"
+            android:textSize="11sp" />
+    </LinearLayout>
+
+    <!-- Controls Strip -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="#171A21"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="8dp"
+        android:paddingVertical="4dp">
+
+        <TextView
+            android:id="@+id/tvVolumeLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Vol 280%"
+            android:textColor="#CFD8DC"
+            android:textSize="12sp" />
+
+        <SeekBar
+            android:id="@+id/seekVolume"
+            android:layout_width="120dp"
+            android:layout_height="wrap_content"
+            android:max="450"
+            android:progress="230" />
+
+        <TextView
+            android:id="@+id/tvReverbLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:text="Rev 12%"
+            android:textColor="#CFD8DC"
+            android:textSize="12sp" />
+
+        <SeekBar
+            android:id="@+id/seekReverb"
+            android:layout_width="85dp"
+            android:layout_height="wrap_content"
+            android:max="40"
+            android:progress="12" />
+
+        <Button
+            android:id="@+id/btnVelCurve"
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:layout_marginStart="6dp"
+            android:backgroundTint="#262C38"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:paddingHorizontal="8dp"
+            android:text="Curve: Normal"
+            android:textAllCaps="false"
+            android:textColor="#E0E6F0"
+            android:textSize="11sp" />
+
+        <Button
+            android:id="@+id/btnTransDown"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:layout_marginStart="6dp"
+            android:backgroundTint="#262C38"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:padding="0dp"
+            android:text="-"
+            android:textColor="#E0E6F0"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/tvTranspose"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingHorizontal="5dp"
+            android:text="Tr: 0"
+            android:textColor="#E0E6F0"
+            android:textSize="11sp" />
+
+        <Button
+            android:id="@+id/btnTransUp"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:backgroundTint="#262C38"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:padding="0dp"
+            android:text="+"
+            android:textColor="#E0E6F0"
+            android:textSize="13sp" />
+
+        <Button
+            android:id="@+id/btnSustain"
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:layout_marginStart="6dp"
+            android:backgroundTint="#262C38"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:paddingHorizontal="8dp"
+            android:text="Sustain: OFF"
+            android:textAllCaps="false"
+            android:textColor="#E0E6F0"
+            android:textSize="11sp" />
+
+        <Button
+            android:id="@+id/btnInvertPedal"
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:layout_marginStart="4dp"
+            android:backgroundTint="#262C38"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:paddingHorizontal="6dp"
+            android:text="Inv: N"
+            android:textAllCaps="false"
+            android:textColor="#90A4AE"
+            android:textSize="11sp" />
+
+        <Button
+            android:id="@+id/btnKeyRange"
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:layout_marginStart="6dp"
+            android:backgroundTint="#262C38"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:paddingHorizontal="8dp"
+            android:text="88 Keys"
+            android:textAllCaps="false"
+            android:textColor="#E0E6F0"
+            android:textSize="11sp" />
+
+        <Button
+            android:id="@+id/btnPanic"
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:layout_marginStart="6dp"
+            android:backgroundTint="#5D2424"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:paddingHorizontal="8dp"
+            android:text="Panic"
+            android:textAllCaps="false"
+            android:textColor="#FFCDD2"
+            android:textSize="11sp" />
+    </LinearLayout>
+
+    <!-- 88-Key Overview Strip -->
+    <com.example.androidpiano.OverviewStripView
+        android:id="@+id/overviewStrip"
+        android:layout_width="match_parent"
+        android:layout_height="30dp"
+        android:layout_marginTop="4dp" />
+
+    <!-- Main Playable Piano Keyboard -->
+    <com.example.androidpiano.PianoKeyboardView
+        android:id="@+id/pianoKeyboard"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="4dp"
+        android:layout_weight="1" />
+
+</LinearLayout>
