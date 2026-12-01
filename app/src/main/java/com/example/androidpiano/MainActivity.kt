@@ -10,6 +10,8 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.DragEvent
+import android.view.GestureDetector
+import android.view.MotionEvent
 import android.view.View
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
@@ -346,6 +348,15 @@ class MainActivity : AppCompatActivity() {
         return anchor
     }
 
+    private fun showThemedDialog(builder: AlertDialog.Builder) {
+        val dlg = builder.create()
+        dlg.show()
+        dlg.window?.setBackgroundDrawable(pillDrawable("#131822", "#334155", 16f))
+        dlg.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(Color.parseColor("#38BDF8"))
+        dlg.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(Color.parseColor("#94A3B8"))
+        dlg.getButton(AlertDialog.BUTTON_NEUTRAL)?.setTextColor(Color.parseColor("#F59E0B"))
+    }
+
     private fun showQuantizeDialog(t: DawTrackState, clip: DawClip) {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -371,56 +382,58 @@ class MainActivity : AppCompatActivity() {
             setSelection(0)
         }
 
-        box.addView(TextView(this).apply { text = "Quantize Grid" })
+        box.addView(TextView(this).apply { text = "Quantize Grid"; setTextColor(Color.parseColor("#CBD5E1")) })
         box.addView(gridSpin)
-        box.addView(TextView(this).apply { text = "Strength"; setPadding(0, 12, 0, 0) })
+        box.addView(TextView(this).apply { text = "Strength"; setTextColor(Color.parseColor("#CBD5E1")); setPadding(0, 12, 0, 0) })
         box.addView(strSpin)
-        box.addView(TextView(this).apply { text = "Swing"; setPadding(0, 12, 0, 0) })
+        box.addView(TextView(this).apply { text = "Swing"; setTextColor(Color.parseColor("#CBD5E1")); setPadding(0, 12, 0, 0) })
         box.addView(swingSpin)
 
-        AlertDialog.Builder(this)
-            .setTitle("Quantize MIDI Clip")
-            .setView(box)
-            .setPositiveButton("Apply") { _, _ ->
-                val g = gridVals[gridSpin.selectedItemPosition]
-                val str = strVals[strSpin.selectedItemPosition]
-                val sw = swingVals[swingSpin.selectedItemPosition]
-                val quantized = mutableSetOf<Pair<Int, Int>>()
-                for ((step, note) in clip.notes) {
-                    val snapped = ((step + g / 2) / g) * g
-                    val swingShift = if (sw > 0f && (snapped / g) % 2 == 1) (g * sw * 0.5f).toInt() else 0
-                    val target = (snapped + swingShift).coerceIn(0, (clip.lengthSteps - 1).coerceAtLeast(0))
-                    val finalStep = (step + ((target - step) * str).toInt()).coerceIn(0, (clip.lengthSteps - 1).coerceAtLeast(0))
-                    quantized.add(Pair(finalStep, note))
+        showThemedDialog(
+            AlertDialog.Builder(this)
+                .setTitle("Quantize MIDI Clip")
+                .setView(box)
+                .setPositiveButton("Apply") { _, _ ->
+                    val g = gridVals[gridSpin.selectedItemPosition]
+                    val str = strVals[strSpin.selectedItemPosition]
+                    val sw = swingVals[swingSpin.selectedItemPosition]
+                    val quantized = mutableSetOf<Pair<Int, Int>>()
+                    for ((step, note) in clip.notes) {
+                        val snapped = ((step + g / 2) / g) * g
+                        val swingShift = if (sw > 0f && (snapped / g) % 2 == 1) (g * sw * 0.5f).toInt() else 0
+                        val target = (snapped + swingShift).coerceIn(0, (clip.lengthSteps - 1).coerceAtLeast(0))
+                        val finalStep = (step + ((target - step) * str).toInt()).coerceIn(0, (clip.lengthSteps - 1).coerceAtLeast(0))
+                        quantized.add(Pair(finalStep, note))
+                    }
+                    clip.notes.clear()
+                    clip.notes.addAll(quantized)
+                    syncTrackToEngine(t)
+                    arrangementView.tracks = tracks.toList()
+                    pianoRoll.invalidate()
+                    triggerAutosave()
+                    Toast.makeText(this, "Quantized ${clip.notes.size} notes", Toast.LENGTH_SHORT).show()
                 }
-                clip.notes.clear()
-                clip.notes.addAll(quantized)
-                syncTrackToEngine(t)
-                arrangementView.tracks = tracks.toList()
-                pianoRoll.invalidate()
-                triggerAutosave()
-                Toast.makeText(this, "Quantized ${clip.notes.size} notes", Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
+                .setNegativeButton("Cancel", null)
+        )
     }
 
     private fun showCrashRecoveryDialog() {
-        AlertDialog.Builder(this)
-            .setTitle("Recover Unsaved Session?")
-            .setMessage("Dove closed unexpectedly during your last session. Would you like to recover your latest autosave checkpoint?")
-            .setPositiveButton("Recover Checkpoint") { _, _ ->
-                val loaded = ProjectManager.loadAutosaveCheckpoint(this)
-                if (loaded != null) {
-                    applyLoadedProject(loaded)
-                } else {
+        showThemedDialog(
+            AlertDialog.Builder(this)
+                .setTitle("Recover Unsaved Session?")
+                .setMessage("Dove closed unexpectedly during your last session. Would you like to recover your latest autosave checkpoint?")
+                .setPositiveButton("Recover Checkpoint") { _, _ ->
+                    val loaded = ProjectManager.loadAutosaveCheckpoint(this)
+                    if (loaded != null) {
+                        applyLoadedProject(loaded)
+                    } else {
+                        showStartupProjectDialog()
+                    }
+                }
+                .setNegativeButton("Start Fresh") { _, _ ->
                     showStartupProjectDialog()
                 }
-            }
-            .setNegativeButton("Start Fresh") { _, _ ->
-                showStartupProjectDialog()
-            }
-            .show()
+        )
     }
 
     private fun triggerAutosave() {
@@ -498,6 +511,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         dlg.show()
+        dlg.window?.setBackgroundDrawable(pillDrawable("#131822", "#334155", 16f))
     }
 
     private fun styledDialogBtn(label: String, hex: String, onClick: () -> Unit): Button {
@@ -562,17 +576,22 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showSaveDialog() {
-        val input = EditText(this).apply { setText(currentProjectName) }
-        AlertDialog.Builder(this)
-            .setTitle("Save Dove Project")
-            .setView(input)
-            .setPositiveButton("Save") { _, _ ->
-                currentProjectName = input.text.toString().ifBlank { "Untitled" }
-                val file = ProjectManager.saveProject(this, currentProjectName, bpm, tracks)
-                Toast.makeText(this, "Saved: ${file.name}", Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
+        val input = EditText(this).apply {
+            setText(currentProjectName)
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#64748B"))
+        }
+        showThemedDialog(
+            AlertDialog.Builder(this)
+                .setTitle("Save Dove Project")
+                .setView(input)
+                .setPositiveButton("Save") { _, _ ->
+                    currentProjectName = input.text.toString().ifBlank { "Untitled" }
+                    val file = ProjectManager.saveProject(this, currentProjectName, bpm, tracks)
+                    Toast.makeText(this, "Saved: ${file.name}", Toast.LENGTH_SHORT).show()
+                }
+                .setNegativeButton("Cancel", null)
+        )
     }
 
     private fun showExportDialog() {
@@ -583,6 +602,8 @@ class MainActivity : AppCompatActivity() {
         val nameInput = EditText(this).apply {
             setText("${currentProjectName}_mix")
             hint = "Output filename"
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#64748B"))
         }
         val srOptions = listOf("44100 Hz", "48000 Hz", "96000 Hz")
         val srValues = listOf(44100, 48000, 96000)
@@ -604,33 +625,34 @@ class MainActivity : AppCompatActivity() {
             setSelection(2)
         }
 
-        box.addView(TextView(this).apply { text = "File Name" })
+        box.addView(TextView(this).apply { text = "File Name"; setTextColor(Color.parseColor("#CBD5E1")) })
         box.addView(nameInput)
-        box.addView(TextView(this).apply { text = "Sample Rate"; setPadding(0, 12, 0, 0) })
+        box.addView(TextView(this).apply { text = "Sample Rate"; setTextColor(Color.parseColor("#CBD5E1")); setPadding(0, 12, 0, 0) })
         box.addView(srSpin)
-        box.addView(TextView(this).apply { text = "Audio Format & Bit Depth"; setPadding(0, 12, 0, 0) })
+        box.addView(TextView(this).apply { text = "Audio Format & Bit Depth"; setTextColor(Color.parseColor("#CBD5E1")); setPadding(0, 12, 0, 0) })
         box.addView(bitSpin)
-        box.addView(TextView(this).apply { text = "Length"; setPadding(0, 12, 0, 0) })
+        box.addView(TextView(this).apply { text = "Length"; setTextColor(Color.parseColor("#CBD5E1")); setPadding(0, 12, 0, 0) })
         box.addView(barsSpin)
 
-        AlertDialog.Builder(this)
-            .setTitle("Export Audio")
-            .setView(box)
-            .setPositiveButton("Export WAV") { _, _ ->
-                val sr = srValues[srSpin.selectedItemPosition]
-                val bits = bitValues[bitSpin.selectedItemPosition]
-                val bars = barsValues[barsSpin.selectedItemPosition]
-                val outName = nameInput.text.toString()
-                Toast.makeText(this, "Rendering audio...", Toast.LENGTH_SHORT).show()
-                thread {
-                    val outFile = ProjectManager.exportWav(this, outName, bpm, sr, bits, bars)
-                    runOnUiThread {
-                        Toast.makeText(this, "Exported to:\n${outFile.absolutePath}", Toast.LENGTH_LONG).show()
+        showThemedDialog(
+            AlertDialog.Builder(this)
+                .setTitle("Export Audio")
+                .setView(box)
+                .setPositiveButton("Export WAV") { _, _ ->
+                    val sr = srValues[srSpin.selectedItemPosition]
+                    val bits = bitValues[bitSpin.selectedItemPosition]
+                    val bars = barsValues[barsSpin.selectedItemPosition]
+                    val outName = nameInput.text.toString()
+                    Toast.makeText(this, "Rendering audio...", Toast.LENGTH_SHORT).show()
+                    thread {
+                        val outFile = ProjectManager.exportWav(this, outName, bpm, sr, bits, bars)
+                        runOnUiThread {
+                            Toast.makeText(this, "Exported to:\n${outFile.absolutePath}", Toast.LENGTH_LONG).show()
+                        }
                     }
                 }
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
+                .setNegativeButton("Cancel", null)
+        )
     }
 
     private fun findPianoInsFile(): File? {
@@ -781,10 +803,6 @@ class MainActivity : AppCompatActivity() {
             pianoKeyboard.visibility =
                 if (pianoKeyboard.visibility == View.VISIBLE) View.GONE else View.VISIBLE
         }
-
-        findViewById<Button>(R.id.btnAddTrack).setOnClickListener {
-            addTrackFromCatalog(InstrumentCatalog.items[1], autoSelect = true)
-        }
     }
 
     private fun setupBrowser() {
@@ -929,6 +947,7 @@ class MainActivity : AppCompatActivity() {
         AudioEngine.nativeSetTrackActive(t.index, true)
         AudioEngine.nativeSetTrackInstrument(t.index, item.engineType.id)
         AudioEngine.nativeSetTrackVolume(t.index, t.volume)
+        AudioEngine.nativeSetTrackPan(t.index, t.pan)
         AudioEngine.nativeSetSamplerAdsr(t.index, t.samplerAttack, t.samplerDecay, t.samplerSustain, t.samplerRelease)
 
         if (item.engineType == DawEngineType.POLYSYNTH) {
@@ -1002,11 +1021,50 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun openAutomationForTrack(t: DawTrackState, paramId: Int) {
+        val listPos = tracks.indexOfFirst { it.index == t.index }
+        if (listPos < 0) return
+        t.activeAutoParam = paramId.coerceIn(0, AutomationParams.names.lastIndex)
+        pianoRoll.automationMode = true
+        selectTrackByListPos(listPos)
+        findViewById<Button>(R.id.btnAutoToggle).text = "Mode: Auto"
+        val autoSpin = findViewById<Spinner>(R.id.spinnerAutoParam)
+        if (autoSpin.selectedItemPosition != t.activeAutoParam) {
+            autoSpin.setSelection(t.activeAutoParam)
+        }
+        showWorkspaceTab(1)
+    }
+
+    private fun showSetAutomationMenu(anchor: View, t: DawTrackState, paramId: Int, label: String) {
+        val popup = PopupMenu(this, anchor)
+        popup.menu.add(0, 1, 0, "Set Automation: $label")
+        popup.setOnMenuItemClickListener { item ->
+            if (item.itemId == 1) {
+                openAutomationForTrack(t, paramId)
+                true
+            } else false
+        }
+        popup.show()
+    }
+
+    private fun attachSliderLongTap(sb: SeekBar, t: DawTrackState, paramId: Int, label: String) {
+        val detector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onLongPress(e: MotionEvent) {
+                showSetAutomationMenu(sb, t, paramId, label)
+            }
+        })
+        sb.setOnTouchListener { v, ev ->
+            detector.onTouchEvent(ev)
+            false
+        }
+    }
+
     private fun showWorkspaceTab(which: Int) {
         val tabArr = findViewById<Button>(R.id.tabArrangement)
         val tabSeq = findViewById<Button>(R.id.tabSequencer)
         val tabInst = findViewById<Button>(R.id.tabInstrument)
         val tabFx = findViewById<Button>(R.id.tabFx)
+        val autoSpin = findViewById<Spinner>(R.id.spinnerAutoParam)
         val btnAuto = findViewById<Button>(R.id.btnAutoToggle)
         val btnClear = findViewById<Button>(R.id.btnClearRoll)
         val gridSpin = findViewById<Spinner>(R.id.spinnerGridSize)
@@ -1021,8 +1079,16 @@ class MainActivity : AppCompatActivity() {
         gridSpin.visibility = if (which == 0) View.VISIBLE else View.GONE
         zoomOut.visibility = if (which == 0) View.VISIBLE else View.GONE
         zoomIn.visibility = if (which == 0) View.VISIBLE else View.GONE
+        autoSpin.visibility = if (which == 1 && pianoRoll.automationMode) View.VISIBLE else View.GONE
         btnAuto.visibility = if (which == 1) View.VISIBLE else View.GONE
         btnClear.visibility = if (which == 1) View.VISIBLE else View.GONE
+        if (which == 1) {
+            btnAuto.text = if (pianoRoll.automationMode) "Mode: Auto" else "Mode: Notes"
+            tracks.getOrNull(selectedTrackIdx)?.let { t ->
+                val pIdx = t.activeAutoParam.coerceIn(0, AutomationParams.names.lastIndex)
+                if (autoSpin.selectedItemPosition != pIdx) autoSpin.setSelection(pIdx)
+            }
+        }
 
         tabArr.setBackgroundColor(Color.parseColor(if (which == 0) "#6D28D9" else "#191D2B"))
         tabSeq.setBackgroundColor(Color.parseColor(if (which == 1) "#6D28D9" else "#191D2B"))
@@ -1035,8 +1101,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupWorkspaceTabs() {
+        val autoSpin = findViewById<Spinner>(R.id.spinnerAutoParam)
         val btnAuto = findViewById<Button>(R.id.btnAutoToggle)
         val btnClear = findViewById<Button>(R.id.btnClearRoll)
+
+        autoSpin.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, AutomationParams.names)
+        autoSpin.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                val t = tracks.getOrNull(selectedTrackIdx) ?: return
+                if (t.activeAutoParam != pos) {
+                    t.activeAutoParam = pos
+                    pianoRoll.invalidate()
+                }
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
 
         findViewById<Button>(R.id.tabArrangement).setOnClickListener { showWorkspaceTab(0) }
         findViewById<Button>(R.id.tabSequencer).setOnClickListener { showWorkspaceTab(1) }
@@ -1046,12 +1125,14 @@ class MainActivity : AppCompatActivity() {
         btnAuto.setOnClickListener {
             pianoRoll.automationMode = !pianoRoll.automationMode
             btnAuto.text = if (pianoRoll.automationMode) "Mode: Auto" else "Mode: Notes"
+            autoSpin.visibility = if (pianoRoll.automationMode) View.VISIBLE else View.GONE
+            rebuildTrackList()
         }
 
         btnClear.setOnClickListener {
             val t = tracks.getOrNull(selectedTrackIdx) ?: return@setOnClickListener
             if (pianoRoll.automationMode) {
-                t.automation.clear()
+                t.automationLanes[t.activeAutoParam]?.clear()
             } else {
                 val sel = t.clips.firstOrNull { it.id == pianoRoll.selectedClipId }
                 sel?.notes?.clear()
@@ -1142,21 +1223,55 @@ class MainActivity : AppCompatActivity() {
 
         tracks.forEachIndexed { listPos, t ->
             val isSelected = !isMasterSelected && (listPos == selectedTrackIdx)
-            val card = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(12, 14, 12, 14)
-                background = pillDrawable(
+            val normalCardBg = {
+                pillDrawable(
                     if (isSelected) "#1E293B" else "#171E2B",
                     if (isSelected) "#38BDF8" else "#283244",
                     12f
                 )
+            }
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(12, 14, 12, 14)
+                background = normalCardBg()
                 setOnClickListener { selectTrackByListPos(listPos) }
-                setOnDragListener { _, event ->
+                setOnLongClickListener { v ->
+                    val clip = ClipData.newPlainText("TRACK_REORDER", "TRACK:$listPos")
+                    v.startDragAndDrop(clip, View.DragShadowBuilder(v), null, 0)
+                    true
+                }
+                setOnDragListener { v, event ->
                     when (event.action) {
                         DragEvent.ACTION_DRAG_STARTED -> true
+                        DragEvent.ACTION_DRAG_ENTERED -> {
+                            val desc = event.clipDescription?.label?.toString()
+                            if (desc == "TRACK_REORDER") {
+                                v.background = pillDrawable("#1E293B", "#F59E0B", 12f)
+                            }
+                            true
+                        }
+                        DragEvent.ACTION_DRAG_EXITED, DragEvent.ACTION_DRAG_ENDED -> {
+                            v.background = normalCardBg()
+                            true
+                        }
                         DragEvent.ACTION_DROP -> {
+                            v.background = normalCardBg()
                             val payload = event.clipData?.getItemAt(0)?.text?.toString() ?: return@setOnDragListener false
-                            if (payload.startsWith("FX:")) {
+                            if (payload.startsWith("TRACK:")) {
+                                val fromPos = payload.removePrefix("TRACK:").toIntOrNull() ?: return@setOnDragListener false
+                                if (fromPos in tracks.indices && listPos in tracks.indices && fromPos != listPos) {
+                                    val selTrackObjIdx = tracks.getOrNull(selectedTrackIdx)?.index
+                                    val moved = tracks.removeAt(fromPos)
+                                    tracks.add(listPos.coerceIn(0, tracks.size), moved)
+                                    if (selTrackObjIdx != null) {
+                                        selectedTrackIdx = tracks.indexOfFirst { it.index == selTrackObjIdx }.coerceAtLeast(0)
+                                    }
+                                    rebuildTrackList()
+                                    arrangementView.invalidate()
+                                    triggerAutosave()
+                                }
+                                true
+                            } else if (payload.startsWith("FX:")) {
                                 val fxOrd = payload.removePrefix("FX:").toIntOrNull() ?: return@setOnDragListener false
                                 val fx = DawFx.values().getOrNull(fxOrd) ?: return@setOnDragListener false
                                 addFxToTrack(t, fx)
@@ -1175,7 +1290,23 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            val topRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val topRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+            }
+            topRow.addView(TextView(this).apply {
+                text = "☰"
+                setTextColor(Color.parseColor("#64748B"))
+                textSize = 14f
+                setPadding(2, 0, 10, 0)
+                setOnTouchListener { _, ev ->
+                    if (ev.action == MotionEvent.ACTION_DOWN) {
+                        val clip = ClipData.newPlainText("TRACK_REORDER", "TRACK:$listPos")
+                        card.startDragAndDrop(clip, View.DragShadowBuilder(card), null, 0)
+                        true
+                    } else false
+                }
+            })
             topRow.addView(TextView(this).apply {
                 text = "${listPos + 1}. ${t.name}"
                 setTextColor(Color.WHITE)
@@ -1242,6 +1373,37 @@ class MainActivity : AppCompatActivity() {
                     showWorkspaceTab(3)
                 }
             }
+            val isAutoOpen = isSelected && pianoRoll.automationMode
+            val btnAutoTrack = Button(this).apply {
+                text = "Auto"
+                textSize = 9.5f
+                setPadding(0, 0, 0, 0)
+                setTextColor(if (isAutoOpen) Color.BLACK else Color.parseColor("#F59E0B"))
+                background = pillDrawable(if (isAutoOpen) "#F59E0B" else "#0F172A", "#F59E0B", 10f)
+                setOnClickListener {
+                    openAutomationForTrack(t, t.activeAutoParam)
+                }
+            }
+            controls.addView(btnM, LinearLayout.LayoutParams(54, 48))
+            controls.addView(btnS, LinearLayout.LayoutParams(54, 48).apply { marginStart = 4 })
+            controls.addView(btnFx, LinearLayout.LayoutParams(72, 48).apply { marginStart = 4 })
+            controls.addView(btnAutoTrack, LinearLayout.LayoutParams(72, 48).apply { marginStart = 4 })
+            card.addView(controls)
+
+            val slidersRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setPadding(0, 6, 0, 0)
+            }
+            val volLabel = TextView(this).apply {
+                text = "V"
+                textSize = 10f
+                setTextColor(Color.parseColor("#94A3B8"))
+                setOnLongClickListener {
+                    showSetAutomationMenu(it, t, 0, "Track Volume")
+                    true
+                }
+            }
             val volBar = SeekBar(this).apply {
                 max = 150
                 progress = (t.volume * 100).toInt()
@@ -1256,12 +1418,39 @@ class MainActivity : AppCompatActivity() {
                     override fun onStartTrackingTouch(sb: SeekBar?) {}
                     override fun onStopTrackingTouch(sb: SeekBar?) {}
                 })
+                attachSliderLongTap(this, t, 0, "Track Volume")
             }
-            controls.addView(btnM, LinearLayout.LayoutParams(54, 52))
-            controls.addView(btnS, LinearLayout.LayoutParams(54, 52).apply { marginStart = 4 })
-            controls.addView(btnFx, LinearLayout.LayoutParams(74, 52).apply { marginStart = 4 })
-            controls.addView(volBar)
-            card.addView(controls)
+            val panLabel = TextView(this).apply {
+                text = "P"
+                textSize = 10f
+                setTextColor(Color.parseColor("#94A3B8"))
+                setPadding(4, 0, 0, 0)
+                setOnLongClickListener {
+                    showSetAutomationMenu(it, t, 1, "Track Pan")
+                    true
+                }
+            }
+            val panBar = SeekBar(this).apply {
+                max = 200
+                progress = ((t.pan + 1f) * 100f).toInt().coerceIn(0, 200)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.85f)
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                        if (fromUser) {
+                            t.pan = ((p / 100f) - 1f).coerceIn(-1f, 1f)
+                            AudioEngine.nativeSetTrackPan(t.index, t.pan)
+                        }
+                    }
+                    override fun onStartTrackingTouch(sb: SeekBar?) {}
+                    override fun onStopTrackingTouch(sb: SeekBar?) {}
+                })
+                attachSliderLongTap(this, t, 1, "Track Pan")
+            }
+            slidersRow.addView(volLabel)
+            slidersRow.addView(volBar)
+            slidersRow.addView(panLabel)
+            slidersRow.addView(panBar)
+            card.addView(slidersRow)
 
             trackListContainer.addView(card, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
@@ -1278,6 +1467,11 @@ class MainActivity : AppCompatActivity() {
             selectedClipId = t.clips.firstOrNull()?.id
         }
         pianoRoll.bindTrack(t, selectedClipId)
+        val autoSpin = findViewById<Spinner>(R.id.spinnerAutoParam)
+        val targetParam = t.activeAutoParam.coerceIn(0, AutomationParams.names.lastIndex)
+        if (autoSpin.selectedItemPosition != targetParam) {
+            autoSpin.setSelection(targetParam)
+        }
         rebuildTrackList()
         if (instrumentScroll.visibility == View.VISIBLE) rebuildInstrumentPanel()
         if (fxScroll.visibility == View.VISIBLE) rebuildFxPanel()
@@ -1290,6 +1484,12 @@ class MainActivity : AppCompatActivity() {
                 val beat = (clip.startStep + relStep) * 0.25
                 AudioEngine.nativeAddTrackEvent(t.index, beat, 0x90, note, 105)
                 AudioEngine.nativeAddTrackEvent(t.index, beat + 0.22, 0x80, note, 0)
+            }
+        }
+        AudioEngine.nativeClearTrackAutomation(t.index)
+        for ((paramId, lane) in t.automationLanes) {
+            for ((step, value) in lane) {
+                AudioEngine.nativeAddTrackAutomation(t.index, step * 0.25, paramId, value)
             }
         }
     }
@@ -1348,10 +1548,18 @@ class MainActivity : AppCompatActivity() {
 
         when (t.catalogItem.engineType) {
             DawEngineType.POLYSYNTH -> {
-                SynthVstBuilder.build(this, instrumentPanel, t) {
-                    t.sampleStatus = t.synth.presetName
-                    rebuildTrackList()
-                }
+                SynthVstBuilder.build(
+                    this,
+                    instrumentPanel,
+                    t,
+                    onOpenAutomation = { autoParamId ->
+                        openAutomationForTrack(t, autoParamId)
+                    },
+                    onPresetApplied = {
+                        t.sampleStatus = t.synth.presetName
+                        rebuildTrackList()
+                    }
+                )
             }
             DawEngineType.GRAND -> {
                 instrumentPanel.addView(TextView(this).apply {
@@ -1600,10 +1808,12 @@ class MainActivity : AppCompatActivity() {
             AudioEngine.nativeSetTrackActive(t.index, true)
             AudioEngine.nativeSetTrackInstrument(t.index, t.catalogItem.engineType.id)
             AudioEngine.nativeSetTrackVolume(t.index, t.volume)
+            AudioEngine.nativeSetTrackPan(t.index, t.pan)
             AudioEngine.nativeSetSamplerAdsr(t.index, t.samplerAttack, t.samplerDecay, t.samplerSustain, t.samplerRelease)
             if (t.catalogItem.engineType == DawEngineType.POLYSYNTH) {
                 SynthPresets.syncSynthToEngine(t)
             }
+            syncTrackToEngine(t)
         }
         audioStatus = if (ok) "Oboe ${AudioEngine.nativeGetSampleRate()}Hz" else "Audio failed"
         midiInputManager.start()

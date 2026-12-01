@@ -92,6 +92,20 @@ data class SynthState(
     val synthFxParams: Array<FloatArray> = Array(3) { FloatArray(8) { 0.45f } }
 )
 
+object AutomationParams {
+    val names = listOf(
+        "Track Volume",
+        "Track Pan",
+        "Synth Cutoff",
+        "Synth Resonance",
+        "Synth Drive",
+        "Synth FM/Fold",
+        "Osc 1 Level",
+        "Osc 2 Level",
+        "LFO 1 Rate"
+    )
+}
+
 data class DawClip(
     val id: Long,
     var startStep: Int,   // 16th-note step index (4 steps = 1 beat, 16 steps = 1 bar)
@@ -117,6 +131,8 @@ data class DawTrackState(
     val clips: MutableList<DawClip> = mutableListOf(),
     val notes: MutableSet<Pair<Int, Int>> = mutableSetOf(),
     val automation: MutableMap<Int, Float> = mutableMapOf(),
+    val automationLanes: MutableMap<Int, MutableMap<Int, Float>> = mutableMapOf(),
+    var activeAutoParam: Int = 0,
     val fxSlots: Array<DawFx> = Array(8) { DawFx.NONE },
     val fxEnabled: BooleanArray = BooleanArray(8) { true },
     val fxParams: Array<FloatArray> = Array(8) { FloatArray(8) { 0.45f } }

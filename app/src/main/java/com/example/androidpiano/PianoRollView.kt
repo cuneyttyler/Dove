@@ -137,7 +137,15 @@ class PianoRollView @JvmOverloads constructor(
                 }
             }
         } else {
-            val sorted = t.automation.entries.sortedBy { it.key }
+            val lane = t.automationLanes[t.activeAutoParam] ?: emptyMap()
+            val pName = AutomationParams.names.getOrElse(t.activeAutoParam) { "Volume" }
+            val labelP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#F59E0B")
+                textSize = 24f
+            }
+            canvas.drawText("Automation: $pName (Tap or drag to draw curve)", 16f, 30f, labelP)
+
+            val sorted = lane.entries.sortedBy { it.key }
             for (i in sorted.indices) {
                 val (s, v) = sorted[i]
                 val x = gridLeft + (s + 0.5f) * cellW
@@ -167,7 +175,8 @@ class PianoRollView @JvmOverloads constructor(
             val step = (((event.x - gridLeft) / gridW) * totalSteps).toInt().coerceIn(0, totalSteps - 1)
             if (automationMode) {
                 val valNorm = (1f - (event.y / height)).coerceIn(0f, 1f)
-                t.automation[step] = valNorm
+                val lane = t.automationLanes.getOrPut(t.activeAutoParam) { mutableMapOf() }
+                lane[step] = valNorm
             } else {
                 val row = ((event.y / height) * rows).toInt().coerceIn(0, rows - 1)
                 val note = (baseNote + rows - 1) - row

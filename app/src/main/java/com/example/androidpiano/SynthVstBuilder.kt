@@ -18,8 +18,16 @@ object SynthVstBuilder {
 
     private var activeTab = 0 // 0=Presets&Osc, 1=Filter&Env, 2=LFO&Mod, 3=Arp&FX
     private var selectedCategory = "Pad"
+    private var openAutomationCb: ((Int) -> Unit)? = null
 
-    fun build(context: Context, parent: LinearLayout, track: DawTrackState, onPresetApplied: () -> Unit) {
+    fun build(
+        context: Context,
+        parent: LinearLayout,
+        track: DawTrackState,
+        onOpenAutomation: ((Int) -> Unit)? = null,
+        onPresetApplied: () -> Unit
+    ) {
+        openAutomationCb = onOpenAutomation ?: openAutomationCb
         parent.removeAllViews()
         val s = track.synth
 
@@ -70,7 +78,7 @@ object SynthVstBuilder {
                 )
                 setOnClickListener {
                     activeTab = idx
-                    build(context, parent, track, onPresetApplied)
+                    build(context, parent, track, openAutomationCb, onPresetApplied)
                 }
             }
             tabBar.addView(btn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, 72).apply { marginEnd = 8 })
@@ -116,7 +124,7 @@ object SynthVstBuilder {
                 )
                 setOnClickListener {
                     selectedCategory = cat
-                    build(context, parent, track, onPresetApplied)
+                    build(context, parent, track, openAutomationCb, onPresetApplied)
                 }
             }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, 64).apply { marginEnd = 6 })
         }
@@ -141,7 +149,7 @@ object SynthVstBuilder {
                 setOnClickListener {
                     SynthPresets.applyPreset(track, p)
                     onPresetApplied()
-                    build(context, parent, track, onPresetApplied)
+                    build(context, parent, track, openAutomationCb, onPresetApplied)
                 }
             }
             presetGrid.addView(b, GridLayout.LayoutParams().apply {
@@ -344,7 +352,7 @@ object SynthVstBuilder {
             s.lfo1Wave = it; lfo1Vis.lfoWave = it
             AudioEngine.nativeSetSynthParam(track.index, 23, it.toFloat())
         }
-        lfo1Right.addView(makeKnob(context, "Rate", s.lfo1Rate, "#A78BFA") {
+        lfo1Right.addView(makeAutoKnob(context, "Rate", s.lfo1Rate, "#A78BFA", 8) {
             s.lfo1Rate = it; lfo1Vis.rate = it
             AudioEngine.nativeSetSynthParam(track.index, 24, it)
         })
@@ -517,6 +525,31 @@ object SynthVstBuilder {
         }
     }
 
+    private fun makeAutoKnob(
+        context: Context,
+        label: String,
+        initVal: Float,
+        colorHex: String,
+        autoParamId: Int,
+        onChange: (Float) -> Unit
+    ): RotaryKnobView {
+        return RotaryKnobView(context).apply {
+            this.label = label
+            this.value = initVal
+            this.accentColor = Color.parseColor(colorHex)
+            this.onValueChanged = onChange
+            this.onLongTap = { anchor ->
+                val popup = PopupMenu(context, anchor)
+                popup.menu.add(0, 99, 0, "Set Automation: ${AutomationParams.names.getOrElse(autoParamId) { label }}")
+                popup.setOnMenuItemClickListener {
+                    openAutomationCb?.invoke(autoParamId)
+                    true
+                }
+                popup.show()
+            }
+        }
+    }
+
     private fun makeModKnob(
         context: Context,
         track: DawTrackState,
@@ -528,6 +561,9 @@ object SynthVstBuilder {
     ): RotaryKnobView {
         val s = track.synth
         val activeSlot = (0 until 8).firstOrNull { s.modTargets[it] == targetId && s.modSources[it] > 0 }
+        val autoParamId = when (targetId) {
+            0 -> 2; 1 -> 3; 10 -> 4; 4 -> 5; 6 -> 6; 7 -> 7; else -> -1
+        }
         return RotaryKnobView(context).apply {
             this.label = label
             this.value = initVal
@@ -536,10 +572,17 @@ object SynthVstBuilder {
             this.onValueChanged = onChange
             this.onLongTap = { anchor ->
                 val popup = PopupMenu(context, anchor)
+                if (autoParamId >= 0) {
+                    popup.menu.add(0, 99, 0, "Set Automation: ${AutomationParams.names[autoParamId]}")
+                }
                 SynthPresets.modSources.forEachIndexed { srcId, srcName ->
-                    popup.menu.add(0, srcId, srcId, if (srcId == 0) "Clear Modulation" else "Assign $srcName -> $label")
+                    popup.menu.add(0, srcId, srcId + 1, if (srcId == 0) "Clear Modulation" else "Assign $srcName -> $label")
                 }
                 popup.setOnMenuItemClickListener { item ->
+                    if (item.itemId == 99 && autoParamId >= 0) {
+                        openAutomationCb?.invoke(autoParamId)
+                        return@setOnMenuItemClickListener true
+                    }
                     val slot = (0 until 8).firstOrNull { s.modTargets[it] == targetId }
                         ?: (0 until 8).firstOrNull { s.modSources[it] == 0 }
                         ?: 7

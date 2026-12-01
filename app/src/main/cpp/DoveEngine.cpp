@@ -253,11 +253,37 @@ void DoveEngine::dispatchMidiToTrack(int trackIdx, uint8_t status, uint8_t data1
 
 void DoveEngine::evaluateAutomation(int trackIdx, double beat) {
     auto& track = mTracks[trackIdx];
-    for (const auto& pt : track.automation) {
-        if (std::abs(pt.beat - beat) < 0.05) {
-            if (pt.paramId == 0) track.volume = pt.value * 1.5f;
-            else if (pt.paramId == 1) track.pan = pt.value * 2.0f - 1.0f;
-            else if (pt.paramId == 2) track.synth.cutoff = pt.value;
+    if (track.automation.empty()) return;
+
+    // Group latest/interpolated value per paramId (0..8)
+    for (int pid = 0; pid <= 8; ++pid) {
+        const AutomationPoint* prev = nullptr;
+        const AutomationPoint* next = nullptr;
+        for (const auto& pt : track.automation) {
+            if (pt.paramId != pid) continue;
+            if (pt.beat <= beat && (!prev || pt.beat > prev->beat)) prev = &pt;
+            if (pt.beat >= beat && (!next || pt.beat < next->beat)) next = &pt;
+        }
+        if (!prev && !next) continue;
+        float val = 0.0f;
+        if (prev && next && next->beat > prev->beat) {
+            float t = static_cast<float>((beat - prev->beat) / (next->beat - prev->beat));
+            val = prev->value + t * (next->value - prev->value);
+        } else if (prev) {
+            val = prev->value;
+        } else {
+            val = next->value;
+        }
+        switch (pid) {
+            case 0: track.volume = val * 1.5f; break;
+            case 1: track.pan = val * 2.0f - 1.0f; break;
+            case 2: track.synth.cutoff = val; break;
+            case 3: track.synth.resonance = val; break;
+            case 4: track.synth.filterDrive = val; break;
+            case 5: track.synth.fmAmount = val; break;
+            case 6: track.synth.osc1Level = val; break;
+            case 7: track.synth.osc2Level = val; break;
+            case 8: track.synth.lfo1Rate = 0.1f + val * 18.0f; break;
         }
     }
 }

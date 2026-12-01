@@ -220,16 +220,6 @@
                     android:textColor="#F59E0B"
                     android:textSize="12sp"
                     android:textStyle="bold" />
-
-                <Button
-                    android:id="@+id/btnAddTrack"
-                    android:layout_width="wrap_content"
-                    android:layout_height="30dp"
-                    android:backgroundTint="#1E293B"
-                    android:paddingHorizontal="8dp"
-                    android:text="+ Track"
-                    android:textColor="#38BDF8"
-                    android:textSize="11sp" />
             </LinearLayout>
 
             <ScrollView
@@ -332,6 +322,13 @@
                     android:padding="0dp"
                     android:text="+"
                     android:textColor="#FFFFFF" />
+
+                <Spinner
+                    android:id="@+id/spinnerAutoParam"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:backgroundTint="#F59E0B"
+                    android:visibility="gone" />
 
                 <Button
                     android:id="@+id/btnAutoToggle"
