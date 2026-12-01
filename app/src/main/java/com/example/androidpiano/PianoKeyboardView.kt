@@ -8,231 +8,81 @@ import android.graphics.RectF
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
-import kotlin.math.roundToInt
 
 class PianoKeyboardView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null
 ) : View(context, attrs) {
 
-    companion object {
-        const val MIN_NOTE = 21  // A0
-        const val MAX_NOTE = 108 // C8
-        const val TOTAL_WHITE_KEYS = 52
+    var onNoteEvent: ((note: Int, isOn: Boolean) -> Unit)? = null
 
-        fun isBlackKey(note: Int): Boolean = when (note % 12) {
-            1, 3, 6, 8, 10 -> true
-            else -> false
-        }
+    private val startNote = 36 // C2
+    private val endNote = 96   // C7
 
-        fun noteName(note: Int): String {
-            val names = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
-            val octave = (note / 12) - 1
-            return "${names[note % 12]}$octave"
-        }
-
-        private fun blackKeyOffsetFraction(note: Int): Float = when (note % 12) {
-            1 -> -0.10f  // C#
-            3 -> +0.10f  // D#
-            6 -> -0.12f  // F#
-            8 -> 0.00f   // G#
-            10 -> +0.12f // A#
-            else -> 0f
-        }
+    private val whitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val whitePressedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#90CAF9") }
+    private val blackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#1E1E1E") }
+    private val blackPressedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#1976D2") }
+    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#B0B0B0")
+        style = Paint.Style.STROKE
+        strokeWidth = 2f
     }
 
-    var onTouchNote: ((note: Int, velocity: Int, isOn: Boolean) -> Unit)? = null
-    var onViewportChanged: ((scrollWhiteOffset: Float, visibleWhiteKeys: Int) -> Unit)? = null
+    private data class KeyRect(val note: Int, val isBlack: Boolean, val rect: RectF)
 
-    var showLabels: Boolean = true
-        set(value) {
-            field = value
-            invalidate()
-        }
-
-    var visibleWhiteKeys: Int = TOTAL_WHITE_KEYS
-        set(value) {
-            field = value.coerceIn(14, TOTAL_WHITE_KEYS)
-            scrollWhiteOffset = scrollWhiteOffset.coerceIn(0f, (TOTAL_WHITE_KEYS - field).toFloat())
-            rebuildKeyRects()
-            invalidate()
-            onViewportChanged?.invoke(scrollWhiteOffset, field)
-        }
-
-    var scrollWhiteOffset: Float = 0f
-        set(value) {
-            val maxOff = (TOTAL_WHITE_KEYS - visibleWhiteKeys).coerceAtLeast(0).toFloat()
-            val clamped = value.coerceIn(0f, maxOff)
-            if (field != clamped) {
-                field = clamped
-                rebuildKeyRects()
-                invalidate()
-                onViewportChanged?.invoke(field, visibleWhiteKeys)
-            }
-        }
-
-    private val midiHeld = BooleanArray(128)
-    private val touchHeld = BooleanArray(128)
-    private val sustainedHeld = BooleanArray(128)
-    private var sustainPedalDown = false
-
+    private val keys = mutableListOf<KeyRect>()
+    private val pressedNotes = mutableSetOf<Int>()
     private val pointerToNote = mutableMapOf<Int, Int>()
 
-    private data class KeyRect(val note: Int, val isBlack: Boolean, val rect: RectF, val whiteIdx: Int)
-    private val keys = mutableListOf<KeyRect>()
-
-    private val whitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F4F6F9") }
-    private val whiteMidiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#4FC3F7") }
-    private val whiteTouchPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FFD54F") }
-    private val whiteSustainPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#B2EBF2") }
-
-    private val blackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#181B22") }
-    private val blackMidiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0288D1") }
-    private val blackTouchPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F57C00") }
-    private val blackSustainPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#00838F") }
-
-    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#8A92A0")
-        style = Paint.Style.STROKE
-        strokeWidth = 1.5f
-    }
-
-    private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#4A5160")
-        textAlign = Paint.Align.CENTER
-        textSize = 20f
-    }
-
-    private val middleCPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#1976D2")
-        textAlign = Paint.Align.CENTER
-        textSize = 21f
-        isFakeBoldText = true
-    }
-
-    fun setMidiNoteState(note: Int, isOn: Boolean) {
-        if (note !in 0..127) return
-        midiHeld[note] = isOn
-        if (!isOn && sustainPedalDown) {
-            sustainedHeld[note] = true
-        } else if (isOn) {
-            sustainedHeld[note] = false
-            ensureNoteVisible(note)
-        } else {
-            sustainedHeld[note] = false
-        }
+    fun setExternalNoteState(note: Int, isOn: Boolean) {
+        if (isOn) pressedNotes.add(note) else pressedNotes.remove(note)
         invalidate()
-    }
-
-    fun setSustainPedal(down: Boolean) {
-        sustainPedalDown = down
-        if (!down) {
-            sustainedHeld.fill(false)
-        }
-        invalidate()
-    }
-
-    fun clearAllVisuals() {
-        midiHeld.fill(false)
-        touchHeld.fill(false)
-        sustainedHeld.fill(false)
-        sustainPedalDown = false
-        invalidate()
-    }
-
-    fun ensureNoteVisible(note: Int) {
-        if (visibleWhiteKeys >= TOTAL_WHITE_KEYS) return
-        val clamped = note.coerceIn(MIN_NOTE, MAX_NOTE)
-        var wIdx = 0
-        for (n in MIN_NOTE until clamped) {
-            if (!isBlackKey(n)) wIdx++
-        }
-        if (wIdx < scrollWhiteOffset + 1f) {
-            scrollWhiteOffset = (wIdx - 2f).coerceAtLeast(0f)
-        } else if (wIdx >= scrollWhiteOffset + visibleWhiteKeys - 2f) {
-            scrollWhiteOffset = (wIdx - visibleWhiteKeys + 3f)
-        }
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        rebuildKeyRects()
-    }
-
-    private fun rebuildKeyRects() {
         keys.clear()
-        val w = width.toFloat()
-        val h = height.toFloat()
-        if (w <= 0f || h <= 0f) return
+        val whiteCount = (startNote..endNote).count { !isBlackKey(it) }
+        if (whiteCount == 0) return
 
-        val whiteWidth = w / visibleWhiteKeys.toFloat()
-        val blackWidth = whiteWidth * 0.58f
-        val blackHeight = h * 0.61f
+        val whiteWidth = w.toFloat() / whiteCount
+        val blackWidth = whiteWidth * 0.62f
+        val blackHeight = h * 0.62f
 
-        var whiteIdx = 0
-        for (note in MIN_NOTE..MAX_NOTE) {
+        var whiteIndex = 0
+        for (note in startNote..endNote) {
             if (!isBlackKey(note)) {
-                val left = (whiteIdx - scrollWhiteOffset) * whiteWidth
-                keys.add(KeyRect(note, false, RectF(left, 0f, left + whiteWidth, h), whiteIdx))
-                whiteIdx++
+                val left = whiteIndex * whiteWidth
+                keys.add(KeyRect(note, false, RectF(left, 0f, left + whiteWidth, h.toFloat())))
+                whiteIndex++
             }
         }
 
-        whiteIdx = 0
-        for (note in MIN_NOTE..MAX_NOTE) {
+        whiteIndex = 0
+        for (note in startNote..endNote) {
             if (!isBlackKey(note)) {
-                whiteIdx++
+                whiteIndex++
             } else {
-                val borderX = (whiteIdx - scrollWhiteOffset) * whiteWidth
-                val centerX = borderX + blackKeyOffsetFraction(note) * whiteWidth
-                keys.add(
-                    KeyRect(
-                        note,
-                        true,
-                        RectF(centerX - blackWidth / 2f, 0f, centerX + blackWidth / 2f, blackHeight),
-                        whiteIdx
-                    )
-                )
+                val centerX = whiteIndex * whiteWidth
+                keys.add(KeyRect(note, true, RectF(centerX - blackWidth / 2f, 0f, centerX + blackWidth / 2f, blackHeight)))
             }
         }
-
-        labelPaint.textSize = (whiteWidth * 0.34f).coerceIn(12f, 24f)
-        middleCPaint.textSize = (whiteWidth * 0.36f).coerceIn(13f, 26f)
     }
 
     override fun onDraw(canvas: Canvas) {
-        val h = height.toFloat()
-        // White keys
-        for (k in keys) {
-            if (k.isBlack) continue
-            if (k.rect.right < 0f || k.rect.left > width) continue
-            val p = when {
-                touchHeld[k.note] -> whiteTouchPaint
-                midiHeld[k.note] -> whiteMidiPaint
-                sustainedHeld[k.note] -> whiteSustainPaint
-                else -> whitePaint
-            }
-            canvas.drawRect(k.rect, p)
-            canvas.drawRect(k.rect, borderPaint)
-
-            if (showLabels && (k.note % 12 == 0 || k.note == MIN_NOTE)) {
-                val lbl = noteName(k.note)
-                val paint = if (k.note == 60) middleCPaint else labelPaint
-                canvas.drawText(lbl, k.rect.centerX(), h - 14f, paint)
+        for (key in keys) {
+            if (!key.isBlack) {
+                val p = if (pressedNotes.contains(key.note)) whitePressedPaint else whitePaint
+                canvas.drawRect(key.rect, p)
+                canvas.drawRect(key.rect, borderPaint)
             }
         }
-
-        // Black keys
-        for (k in keys) {
-            if (!k.isBlack) continue
-            if (k.rect.right < 0f || k.rect.left > width) continue
-            val p = when {
-                touchHeld[k.note] -> blackTouchPaint
-                midiHeld[k.note] -> blackMidiPaint
-                sustainedHeld[k.note] -> blackSustainPaint
-                else -> blackPaint
+        for (key in keys) {
+            if (key.isBlack) {
+                val p = if (pressedNotes.contains(key.note)) blackPressedPaint else blackPaint
+                canvas.drawRoundRect(key.rect, 6f, 6f, p)
             }
-            canvas.drawRoundRect(k.rect, 5f, 5f, p)
         }
     }
 
@@ -246,11 +96,8 @@ class PianoKeyboardView @JvmOverloads constructor(
                 val note = findNoteAt(event.getX(idx), event.getY(idx))
                 if (note != null) {
                     pointerToNote[pointerId] = note
-                    val vel = velocityFromY(event.getY(idx))
-                    if (!touchHeld[note]) {
-                        touchHeld[note] = true
-                        sustainedHeld[note] = false
-                        onTouchNote?.invoke(note, vel, true)
+                    if (pressedNotes.add(note)) {
+                        onNoteEvent?.invoke(note, true)
                         invalidate()
                     }
                 }
@@ -262,16 +109,13 @@ class PianoKeyboardView @JvmOverloads constructor(
                     val oldNote = pointerToNote[pid]
                     if (newNote != oldNote) {
                         if (oldNote != null) {
-                            releaseTouchNote(oldNote, pid)
+                            pressedNotes.remove(oldNote)
+                            onNoteEvent?.invoke(oldNote, false)
                         }
                         if (newNote != null) {
                             pointerToNote[pid] = newNote
-                            val vel = velocityFromY(event.getY(p))
-                            if (!touchHeld[newNote]) {
-                                touchHeld[newNote] = true
-                                sustainedHeld[newNote] = false
-                                onTouchNote?.invoke(newNote, vel, true)
-                            }
+                            pressedNotes.add(newNote)
+                            onNoteEvent?.invoke(newNote, true)
                         } else {
                             pointerToNote.remove(pid)
                         }
@@ -281,29 +125,13 @@ class PianoKeyboardView @JvmOverloads constructor(
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_CANCEL -> {
                 val oldNote = pointerToNote.remove(pointerId)
-                if (oldNote != null) {
-                    releaseTouchNote(oldNote, pointerId)
+                if (oldNote != null && pressedNotes.remove(oldNote)) {
+                    onNoteEvent?.invoke(oldNote, false)
                     invalidate()
                 }
             }
         }
         return true
-    }
-
-    private fun releaseTouchNote(note: Int, excludedPid: Int) {
-        val stillHeldByOtherPointer = pointerToNote.any { (pid, n) -> pid != excludedPid && n == note }
-        if (!stillHeldByOtherPointer && touchHeld[note]) {
-            touchHeld[note] = false
-            if (sustainPedalDown) {
-                sustainedHeld[note] = true
-            }
-            onTouchNote?.invoke(note, 0, false)
-        }
-    }
-
-    private fun velocityFromY(y: Float): Int {
-        val ratio = (y / height.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
-        return (58 + ratio * 64).roundToInt().coerceIn(1, 127)
     }
 
     private fun findNoteAt(x: Float, y: Float): Int? {
@@ -312,5 +140,12 @@ class PianoKeyboardView @JvmOverloads constructor(
             if (k.rect.contains(x, y)) return k.note
         }
         return null
+    }
+
+    private fun isBlackKey(note: Int): Boolean {
+        return when (note % 12) {
+            1, 3, 6, 8, 10 -> true
+            else -> false
+        }
     }
 }

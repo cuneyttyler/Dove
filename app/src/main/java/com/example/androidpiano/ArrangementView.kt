@@ -1,0 +1,242 @@
+package com.example.androidpiano
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.util.AttributeSet
+import android.view.GestureDetector
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
+import android.view.View
+
+class ArrangementView @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null
+) : View(context, attrs) {
+
+    var tracks: List<DawTrackState> = emptyList()
+        set(v) { field = v; invalidate() }
+    var selectedPos: Int = 0
+        set(v) { field = v; invalidate() }
+    var selectedClipId: Long? = null
+        set(v) { field = v; invalidate() }
+    var playheadBeat: Float = 0f
+        set(v) { field = v; invalidate() }
+    var gridStepSize: Int = 16 // 4=1/4 bar, 8=1/2 bar, 16=1 bar, 32=2 bars
+        set(v) { field = v.coerceIn(4, 32); invalidate() }
+
+    var onSelectionChanged: ((trackPos: Int, clip: DawClip?) -> Unit)? = null
+    var onClipOpenRequested: ((trackPos: Int, clip: DawClip) -> Unit)? = null
+    var onCreateClipRequested: ((trackPos: Int, startStep: Int, lengthSteps: Int) -> DawClip?)? = null
+    var onClipLongPressed: ((trackPos: Int, clip: DawClip) -> Unit)? = null
+    var onEmptyLongPressed: ((trackPos: Int, snappedStep: Int) -> Unit)? = null
+
+    private val totalBars = 16
+    private val headerH = 40f
+    private var barWidthPx = 200f
+    private var rowHeightPx = 88f
+    private var scrollX = 0f
+    private var scrollY = 0f
+
+    private var prevTwoFingerX = 0f
+    private var prevTwoFingerY = 0f
+    private var isTwoFingerPanning = false
+
+    private val bgPaint = Paint().apply { color = Color.parseColor("#0B0E14") }
+    private val headerPaint = Paint().apply { color = Color.parseColor("#131822") }
+    private val rowSelPaint = Paint().apply { color = Color.parseColor("#162032") }
+    private val barLinePaint = Paint().apply { color = Color.parseColor("#334155"); strokeWidth = 2.5f }
+    private val subGridPaint = Paint().apply { color = Color.parseColor("#1A2232"); strokeWidth = 1.5f }
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#94A3B8"); textSize = 22f }
+    private val clipPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val clipBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        style = Paint.Style.STROKE
+        strokeWidth = 3f
+    }
+    private val noteMiniPaint = Paint().apply { color = Color.parseColor("#FFFFFF"); strokeWidth = 3f }
+    private val playheadPaint = Paint().apply { color = Color.parseColor("#EF4444"); strokeWidth = 4f }
+    private val clipRect = RectF()
+
+    fun zoomBy(factor: Float) {
+        barWidthPx = (barWidthPx * factor).coerceIn(85f, 480f)
+        rowHeightPx = (rowHeightPx * factor).coerceIn(58f, 150f)
+        clampScroll()
+        invalidate()
+    }
+
+    private fun clampScroll() {
+        val maxScrollX = (totalBars * barWidthPx - width).coerceAtLeast(0f)
+        val maxScrollY = (tracks.size * rowHeightPx - (height - headerH)).coerceAtLeast(0f)
+        scrollX = scrollX.coerceIn(0f, maxScrollX)
+        scrollY = scrollY.coerceIn(0f, maxScrollY)
+    }
+
+    private val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        override fun onScale(detector: ScaleGestureDetector): Boolean {
+            barWidthPx = (barWidthPx * detector.scaleFactor).coerceIn(85f, 480f)
+            clampScroll()
+            invalidate()
+            return true
+        }
+    })
+
+    private val gestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+        override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+            if (isTwoFingerPanning || e.y < headerH) return true
+            val trackPos = trackAtY(e.y)
+            if (trackPos !in tracks.indices) return true
+            val step = stepAtX(e.x)
+            val clip = findClipAt(trackPos, step)
+            selectedPos = trackPos
+            selectedClipId = clip?.id
+            onSelectionChanged?.invoke(trackPos, clip)
+            invalidate()
+            return true
+        }
+
+        override fun onDoubleTap(e: MotionEvent): Boolean {
+            if (e.y < headerH) return true
+            val trackPos = trackAtY(e.y)
+            if (trackPos !in tracks.indices) return true
+            val step = stepAtX(e.x)
+            val existing = findClipAt(trackPos, step)
+            if (existing != null) {
+                selectedPos = trackPos
+                selectedClipId = existing.id
+                onClipOpenRequested?.invoke(trackPos, existing)
+            } else {
+                val snapped = (step / gridStepSize) * gridStepSize
+                val created = onCreateClipRequested?.invoke(trackPos, snapped, gridStepSize)
+                if (created != null) {
+                    selectedPos = trackPos
+                    selectedClipId = created.id
+                    onClipOpenRequested?.invoke(trackPos, created)
+                }
+            }
+            invalidate()
+            return true
+        }
+
+        override fun onLongPress(e: MotionEvent) {
+            if (isTwoFingerPanning || e.y < headerH) return
+            val trackPos = trackAtY(e.y)
+            if (trackPos !in tracks.indices) return
+            val step = stepAtX(e.x)
+            val existing = findClipAt(trackPos, step)
+            selectedPos = trackPos
+            if (existing != null) {
+                selectedClipId = existing.id
+                onClipLongPressed?.invoke(trackPos, existing)
+            } else {
+                selectedClipId = null
+                val snapped = (step / gridStepSize) * gridStepSize
+                onEmptyLongPressed?.invoke(trackPos, snapped)
+            }
+            invalidate()
+        }
+    })
+
+    private fun trackAtY(y: Float): Int = ((y - headerH + scrollY) / rowHeightPx).toInt()
+    private fun stepAtX(x: Float): Int = (((x + scrollX) / (barWidthPx / 16f)).toInt()).coerceIn(0, totalBars * 16 - 1)
+
+    private fun findClipAt(trackPos: Int, step: Int): DawClip? {
+        val t = tracks.getOrNull(trackPos) ?: return null
+        return t.clips.firstOrNull { step >= it.startStep && step < it.startStep + it.lengthSteps }
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        canvas.drawRect(0f, 0f, w, h, bgPaint)
+
+        val stepW = barWidthPx / 16f
+
+        // Sub-grid lines according to gridStepSize
+        val totalSteps = totalBars * 16
+        for (s in 0..totalSteps step gridStepSize) {
+            val x = s * stepW - scrollX
+            if (x < -10f || x > w + 10f) continue
+            canvas.drawLine(x, headerH, x, h, if (s % 16 == 0) barLinePaint else subGridPaint)
+        }
+
+        // Tracks & Clips
+        tracks.forEachIndexed { idx, t ->
+            val top = headerH + idx * rowHeightPx - scrollY
+            val bottom = top + rowHeightPx
+            if (bottom < headerH || top > h) return@forEachIndexed
+
+            if (idx == selectedPos) {
+                canvas.drawRect(0f, top, w, bottom, rowSelPaint)
+            }
+            canvas.drawLine(0f, bottom, w, bottom, subGridPaint)
+
+            val baseColor = Color.parseColor(t.catalogItem.badgeColor)
+            for (clip in t.clips) {
+                val left = clip.startStep * stepW - scrollX + 2f
+                val right = (clip.startStep + clip.lengthSteps) * stepW - scrollX - 2f
+                if (right < 0f || left > w) continue
+
+                clipRect.set(left, top + 6f, right, bottom - 6f)
+                val isSelClip = clip.id == selectedClipId
+                clipPaint.color = Color.argb(if (isSelClip) 215 else 135, Color.red(baseColor), Color.green(baseColor), Color.blue(baseColor))
+                canvas.drawRoundRect(clipRect, 10f, 10f, clipPaint)
+                if (isSelClip) {
+                    canvas.drawRoundRect(clipRect, 10f, 10f, clipBorderPaint)
+                }
+
+                for ((relStep, note) in clip.notes) {
+                    val nx = clipRect.left + 6f + (relStep.toFloat() / clip.lengthSteps.coerceAtLeast(1)) * (clipRect.width() - 12f)
+                    val ny = clipRect.bottom - 8f - (((note - 48).coerceIn(0, 36)) / 36f) * (clipRect.height() - 16f)
+                    canvas.drawLine(nx, ny, (nx + stepW * 0.7f).coerceAtMost(clipRect.right - 4f), ny, noteMiniPaint)
+                }
+            }
+        }
+
+        // Bar Header on top
+        canvas.drawRect(0f, 0f, w, headerH, headerPaint)
+        for (b in 0 until totalBars) {
+            val x = b * barWidthPx - scrollX
+            if (x < -barWidthPx || x > w) continue
+            canvas.drawLine(x, 0f, x, headerH, barLinePaint)
+            canvas.drawText("Bar ${b + 1}", x + 8f, 27f, textPaint)
+        }
+
+        // Playhead
+        val px = (playheadBeat / 4f) * barWidthPx - scrollX
+        if (px in 0f..w) {
+            canvas.drawLine(px, 0f, px, h, playheadPaint)
+        }
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        scaleDetector.onTouchEvent(event)
+
+        if (event.pointerCount >= 2) {
+            val midX = (event.getX(0) + event.getX(1)) * 0.5f
+            val midY = (event.getY(0) + event.getY(1)) * 0.5f
+            if (!isTwoFingerPanning) {
+                isTwoFingerPanning = true
+                prevTwoFingerX = midX
+                prevTwoFingerY = midY
+            } else if (event.actionMasked == MotionEvent.ACTION_MOVE) {
+                scrollX -= (midX - prevTwoFingerX)
+                scrollY -= (midY - prevTwoFingerY)
+                prevTwoFingerX = midX
+                prevTwoFingerY = midY
+                clampScroll()
+                invalidate()
+            }
+            return true
+        }
+
+        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+            isTwoFingerPanning = false
+        }
+
+        gestureDetector.onTouchEvent(event)
+        return true
+    }
+}

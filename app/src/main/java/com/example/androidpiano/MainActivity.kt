@@ -1,266 +1,1473 @@
 package com.example.androidpiano
 
-import android.content.Intent
+import android.Manifest
+import android.app.AlertDialog
+import android.content.ClipData
+import android.content.pm.PackageManager
 import android.graphics.Color
-import android.net.Uri
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.provider.DocumentsContract
-import android.view.WindowManager
+import android.view.DragEvent
+import android.view.View
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
+import android.widget.Button
+import android.widget.EditText
+import android.widget.GridLayout
+import android.widget.ImageButton
+import android.widget.LinearLayout
+import android.widget.PopupMenu
+import android.widget.ScrollView
 import android.widget.SeekBar
+import android.widget.Spinner
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import com.example.androidpiano.databinding.ActivityMainBinding
+import androidx.core.content.ContextCompat
+import java.io.File
 import kotlin.concurrent.thread
 
 class MainActivity : AppCompatActivity() {
 
-    private lateinit var binding: ActivityMainBinding
+    private lateinit var statusText: TextView
+    private lateinit var pianoKeyboard: PianoKeyboardView
+    private lateinit var arrangementView: ArrangementView
+    private lateinit var pianoRoll: PianoRollView
+    private lateinit var trackListContainer: LinearLayout
+    private lateinit var browserListContainer: LinearLayout
+    private lateinit var browserColumn: LinearLayout
+    private lateinit var instrumentPanel: LinearLayout
+    private lateinit var fxPanel: LinearLayout
+    private lateinit var instrumentScroll: ScrollView
+    private lateinit var fxScroll: ScrollView
     private lateinit var midiInputManager: MidiInputManager
+
+    private val tracks = mutableListOf<DawTrackState>()
+    private var selectedTrackIdx = 0
+    private var selectedClipId: Long? = null
+    private var copiedClip: DawClip? = null
+    private var showingBrowserFx = false
+    private var isPlaying = false
+    private var isRecording = false
+    private var metronomeOn = true
+    private var bpm = 120f
+    private var currentProjectName = "Untitled"
+
+    private var audioStatus = "Starting..."
+    private var midiStatus = "Waiting MIDI"
+
     private val uiHandler = Handler(Looper.getMainLooper())
-
-    private var transpose = 0
-    private var velCurveIndex = 1
-    private val velCurveNames = arrayOf("Soft", "Normal", "Loud", "Max")
-
-    private var invertPedal = false
-    private var uiSustainHold = false
-
-    private val rangeOptions = intArrayOf(52, 36, 29, 21)
-    private val rangeLabels = arrayOf("88 Keys", "61 Keys", "49 Keys", "36 Keys")
-    private var rangeIdx = 0
-
-    private val openInsLauncher = registerForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        if (uri != null) {
-            try {
-                contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            } catch (_: Exception) {
+    private val playheadTicker = object : Runnable {
+        override fun run() {
+            if (isPlaying) {
+                val beat = AudioEngine.nativeGetPlayheadBeat().toFloat()
+                arrangementView.playheadBeat = beat
+                pianoRoll.playheadBeat = beat
             }
-            InsRepository.saveUri(this, uri)
-            loadInsUriAsync(uri)
+            uiHandler.postDelayed(this, 60)
         }
     }
 
-    private val statsRunnable = object : Runnable {
+    private val autosaveTicker = object : Runnable {
         override fun run() {
-            val sr = AudioEngine.nativeGetSampleRate()
-            val fpb = AudioEngine.nativeGetFramesPerBurst()
-            val voices = AudioEngine.nativeGetActiveVoiceCount()
-            val api = if (AudioEngine.nativeIsAAudio()) "AAudio" else "OpenSL"
-            val ms = if (sr > 0) (fpb * 2.0 * 1000.0 / sr) else 0.0
-            binding.tvEngineStats.text = String.format("%s • %.1fms • %dv", api, ms, voices)
-            updateSustainIndicator(AudioEngine.nativeIsSustainDown())
-            uiHandler.postDelayed(this, 180)
+            if (tracks.isNotEmpty()) {
+                ProjectManager.saveAutosaveCheckpoint(this@MainActivity, currentProjectName, bpm, tracks)
+            }
+            uiHandler.postDelayed(this, 15000)
+        }
+    }
+
+    private val permLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) autoLoadGrandPiano()
+    }
+
+    private val folderPicker = registerForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            val t = tracks.getOrNull(selectedTrackIdx) ?: return@registerForActivityResult
+            t.sampleStatus = "Loading..."
+            rebuildTrackList()
+            thread {
+                val result = SampleLoader.loadFromTreeUri(this, t.index, uri)
+                runOnUiThread {
+                    t.sampleStatus = result.message
+                    rebuildTrackList()
+                    if (instrumentScroll.visibility == View.VISIBLE) rebuildInstrumentPanel()
+                }
+            }
+        }
+    }
+
+    private val projectFilePicker = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val loaded = ProjectManager.loadProjectFromUri(this, uri)
+            if (loaded != null) {
+                applyLoadedProject(loaded)
+            } else {
+                Toast.makeText(this, "Invalid .dove project file", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        binding = ActivityMainBinding.inflate(layoutInflater)
-        setContentView(binding.root)
+        window.statusBarColor = Color.parseColor("#0B0E14")
+        window.navigationBarColor = Color.parseColor("#0B0E14")
+        setContentView(R.layout.activity_main)
 
-        AudioEngine.nativeStart()
-        AudioEngine.nativeSetMasterGain(2.8f)
-        AudioEngine.nativeSetVelocityCurve(velCurveIndex)
-        AudioEngine.nativeSetReverbWet(0.12f)
+        val hadCrash = ProjectManager.hasCrashRecovery(this)
+        ProjectManager.markSessionActive(this, true)
 
-        setupControls()
-        setupKeyboardAndMidi()
-        autoLoadIns()
-    }
+        statusText = findViewById(R.id.statusText)
+        pianoKeyboard = findViewById(R.id.pianoKeyboard)
+        arrangementView = findViewById(R.id.arrangementView)
+        pianoRoll = findViewById(R.id.pianoRoll)
+        trackListContainer = findViewById(R.id.trackListContainer)
+        browserListContainer = findViewById(R.id.browserListContainer)
+        browserColumn = findViewById(R.id.browserColumn)
+        instrumentPanel = findViewById(R.id.instrumentPanel)
+        fxPanel = findViewById(R.id.fxPanel)
+        instrumentScroll = findViewById(R.id.instrumentPanelScroll)
+        fxScroll = findViewById(R.id.fxPanelScroll)
 
-    override fun onResume() {
-        super.onResume()
-        uiHandler.post(statsRunnable)
-    }
+        setupTransportAndMenu()
+        setupBrowser()
+        setupTrackViewDropTarget()
+        setupWorkspaceTabs()
+        setupArrangementCallbacks()
 
-    override fun onPause() {
-        super.onPause()
-        uiHandler.removeCallbacks(statsRunnable)
-    }
-
-    override fun onDestroy() {
-        midiInputManager.stop()
-        AudioEngine.nativeStop()
-        super.onDestroy()
-    }
-
-    private fun setupControls() {
-        binding.btnLoadIns.setOnClickListener {
-            val initialUri = Uri.parse("content://com.android.externalstorage.documents/document/primary%3AMusic%2FPianoOne_SampleSet")
-            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "*/*"
-                putExtra(DocumentsContract.EXTRA_INITIAL_URI, initialUri)
+        pianoRoll.onGridChanged = {
+            tracks.getOrNull(selectedTrackIdx)?.let {
+                syncTrackToEngine(it)
+                triggerAutosave()
             }
-            openInsLauncher.launch(arrayOf("*/*"))
-            // Note: ActivityResultContracts.OpenDocument() handles standard picker cleanly
-            @Suppress("UNUSED_VARIABLE") val unused = intent
+            arrangementView.invalidate()
+        }
+        pianoRoll.onClipSelectionChanged = { clip ->
+            selectedClipId = clip?.id
+            arrangementView.selectedClipId = selectedClipId
         }
 
-        binding.seekVolume.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
-                val pct = 50 + progress
-                binding.tvVolumeLabel.text = "Vol ${pct}%"
-                AudioEngine.nativeSetMasterGain(pct / 100.0f)
-            }
-            override fun onStartTrackingTouch(sb: SeekBar?) {}
-            override fun onStopTrackingTouch(sb: SeekBar?) {}
-        })
-
-        binding.seekReverb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
-                binding.tvReverbLabel.text = "Rev ${progress}%"
-                AudioEngine.nativeSetReverbWet(progress / 100.0f)
-            }
-            override fun onStartTrackingTouch(sb: SeekBar?) {}
-            override fun onStopTrackingTouch(sb: SeekBar?) {}
-        })
-
-        binding.btnVelCurve.setOnClickListener {
-            velCurveIndex = (velCurveIndex + 1) % velCurveNames.size
-            binding.btnVelCurve.text = "Curve: ${velCurveNames[velCurveIndex]}"
-            AudioEngine.nativeSetVelocityCurve(velCurveIndex)
-        }
-
-        binding.btnTransDown.setOnClickListener {
-            transpose = (transpose - 1).coerceIn(-12, 12)
-            updateTransposeUi()
-        }
-        binding.btnTransUp.setOnClickListener {
-            transpose = (transpose + 1).coerceIn(-12, 12)
-            updateTransposeUi()
-        }
-        binding.tvTranspose.setOnClickListener {
-            transpose = 0
-            updateTransposeUi()
-        }
-
-        binding.btnSustain.setOnClickListener {
-            uiSustainHold = !uiSustainHold
-            AudioEngine.nativePushMidi(0xB0, 64, if (uiSustainHold) 127 else 0)
-            binding.pianoKeyboard.setSustainPedal(AudioEngine.nativeIsSustainDown())
-            updateSustainIndicator(AudioEngine.nativeIsSustainDown())
-        }
-
-        binding.btnInvertPedal.setOnClickListener {
-            invertPedal = !invertPedal
-            binding.btnInvertPedal.text = if (invertPedal) "Inv: Y" else "Inv: N"
-            AudioEngine.nativeSetInvertSustain(invertPedal)
-            binding.pianoKeyboard.setSustainPedal(AudioEngine.nativeIsSustainDown())
-        }
-
-        binding.btnKeyRange.setOnClickListener {
-            rangeIdx = (rangeIdx + 1) % rangeOptions.size
-            binding.btnKeyRange.text = rangeLabels[rangeIdx]
-            binding.pianoKeyboard.visibleWhiteKeys = rangeOptions[rangeIdx]
-        }
-
-        binding.btnPanic.setOnClickListener {
-            uiSustainHold = false
-            AudioEngine.nativeAllNotesOff()
-            binding.pianoKeyboard.clearAllVisuals()
-            binding.overviewStrip.clearAll()
-            updateSustainIndicator(false)
-        }
-    }
-
-    private fun updateTransposeUi() {
-        val sign = if (transpose > 0) "+" else ""
-        binding.tvTranspose.text = "Tr: $sign$transpose"
-        AudioEngine.nativeSetTranspose(transpose)
-    }
-
-    private fun updateSustainIndicator(down: Boolean) {
-        if (down) {
-            binding.btnSustain.text = "Sustain: ON"
-            binding.btnSustain.setBackgroundColor(Color.parseColor("#00796B"))
-        } else {
-            binding.btnSustain.text = "Sustain: OFF"
-            binding.btnSustain.setBackgroundColor(Color.parseColor("#262C38"))
-        }
-    }
-
-    private fun setupKeyboardAndMidi() {
-        binding.pianoKeyboard.onTouchNote = { note, vel, isOn ->
-            val status = if (isOn) 0x90 else 0x80
-            AudioEngine.nativePushMidi(status, note, vel)
-            binding.overviewStrip.setNoteActive(note, isOn)
-            if (isOn) {
-                val layer = ((vel * 4) / 128).coerceIn(0, 3) + 1
-                binding.tvNoteReadout.text = "${PianoKeyboardView.noteName(note)} ($note) v$vel L$layer"
-            }
-        }
-
-        binding.pianoKeyboard.onViewportChanged = { offset, vis ->
-            binding.overviewStrip.setViewport(offset, vis)
-        }
-
-        binding.overviewStrip.onSeekWhiteOffset = { newOffset ->
-            binding.pianoKeyboard.scrollWhiteOffset = newOffset
+        pianoKeyboard.onNoteEvent = { note, isOn ->
+            handleIncomingNote(note, if (isOn) 105 else 0, isOn)
         }
 
         midiInputManager = MidiInputManager(
             context = this,
-            onDeviceStatusChanged = { status ->
-                binding.tvMidiStatus.text = status
+            onDeviceChanged = { msg ->
+                midiStatus = msg
+                updateStatus()
             },
-            onNoteVisual = { note, vel, isOn ->
-                binding.pianoKeyboard.setMidiNoteState(note, isOn)
-                binding.overviewStrip.setNoteActive(note, isOn)
-                if (isOn) {
-                    val layer = ((vel * 4) / 128).coerceIn(0, 3) + 1
-                    binding.tvNoteReadout.text = "${PianoKeyboardView.noteName(note)} ($note) v$vel L$layer"
+            onNoteVisual = { note, isOn ->
+                pianoKeyboard.setExternalNoteState(note, isOn)
+            },
+            onMidiEvent = { status, d1, d2 ->
+                val t = tracks.getOrNull(selectedTrackIdx)
+                if (t != null) {
+                    AudioEngine.nativePushTrackMidi(t.index, status, d1, d2)
+                    val type = status and 0xF0
+                    if (isRecording && isPlaying && type == 0x90 && d2 > 0) {
+                        recordNoteToTrack(t, d1)
+                    }
                 }
-            },
-            onSustainChanged = { _ ->
-                val effective = AudioEngine.nativeIsSustainDown()
-                binding.pianoKeyboard.setSustainPedal(effective)
-                updateSustainIndicator(effective)
             }
         )
-        midiInputManager.start()
+
+        loadStarterTemplate()
+        checkStorageAndLoadPiano()
+
+        if (hadCrash) {
+            showCrashRecoveryDialog()
+        } else {
+            showStartupProjectDialog()
+        }
     }
 
-    private fun autoLoadIns() {
-        val savedUri = InsRepository.getSavedUri(this)
-        if (savedUri != null) {
-            loadInsUriAsync(savedUri)
+    private fun setupArrangementCallbacks() {
+        val gridSpinner = findViewById<Spinner>(R.id.spinnerGridSize)
+        val gridLabels = listOf("Grid: 1/4 Bar", "Grid: 1/2 Bar", "Grid: 1 Bar", "Grid: 2 Bars")
+        val gridSteps = listOf(4, 8, 16, 32)
+        gridSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, gridLabels)
+        gridSpinner.setSelection(2)
+        gridSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                arrangementView.gridStepSize = gridSteps[pos]
+            }
+            override fun onNothingSelected(p: AdapterView<*>?) {}
+        }
+
+        findViewById<Button>(R.id.btnZoomOut).setOnClickListener { arrangementView.zoomBy(0.82f) }
+        findViewById<Button>(R.id.btnZoomIn).setOnClickListener { arrangementView.zoomBy(1.22f) }
+
+        // Single tap: update selection only (does NOT open Piano Roll)
+        arrangementView.onSelectionChanged = { trackPos, clip ->
+            selectedClipId = clip?.id
+            selectTrackByListPos(trackPos)
+        }
+
+        // Double tap: open Piano Roll displaying whole track with selected clip highlighted
+        arrangementView.onClipOpenRequested = { trackPos, clip ->
+            selectedClipId = clip.id
+            selectTrackByListPos(trackPos)
+            pianoRoll.bindTrack(tracks[trackPos], clip.id)
+            showWorkspaceTab(1)
+        }
+
+        arrangementView.onCreateClipRequested = { trackPos, startStep, lenSteps ->
+            val t = tracks.getOrNull(trackPos)
+            if (t != null) {
+                val clip = DawClip(System.nanoTime(), startStep, lenSteps)
+                t.clips.add(clip)
+                syncTrackToEngine(t)
+                triggerAutosave()
+                clip
+            } else null
+        }
+
+        arrangementView.onClipLongPressed = { trackPos, clip ->
+            selectedClipId = clip.id
+            selectTrackByListPos(trackPos)
+            val popup = PopupMenu(this, arrangementView)
+            popup.menu.add(0, 1, 1, "Open in Piano Roll")
+            popup.menu.add(0, 2, 2, "Copy Clip")
+            popup.menu.add(0, 3, 3, "Duplicate Clip")
+            popup.menu.add(0, 4, 4, "Delete Clip")
+            popup.setOnMenuItemClickListener { item ->
+                val t = tracks.getOrNull(trackPos) ?: return@setOnMenuItemClickListener true
+                when (item.itemId) {
+                    1 -> {
+                        pianoRoll.bindTrack(t, clip.id)
+                        showWorkspaceTab(1)
+                    }
+                    2 -> {
+                        copiedClip = DawClip(0L, 0, clip.lengthSteps, clip.notes.toMutableSet())
+                        Toast.makeText(this, "Clip copied", Toast.LENGTH_SHORT).show()
+                    }
+                    3 -> {
+                        val dup = DawClip(
+                            System.nanoTime(),
+                            clip.startStep + clip.lengthSteps,
+                            clip.lengthSteps,
+                            clip.notes.toMutableSet()
+                        )
+                        t.clips.add(dup)
+                        selectedClipId = dup.id
+                        syncTrackToEngine(t)
+                        arrangementView.tracks = tracks.toList()
+                        arrangementView.selectedClipId = dup.id
+                        triggerAutosave()
+                    }
+                    4 -> {
+                        t.clips.removeAll { it.id == clip.id }
+                        selectedClipId = t.clips.firstOrNull()?.id
+                        syncTrackToEngine(t)
+                        arrangementView.tracks = tracks.toList()
+                        arrangementView.selectedClipId = selectedClipId
+                        pianoRoll.invalidate()
+                        triggerAutosave()
+                    }
+                }
+                true
+            }
+            popup.show()
+        }
+
+        arrangementView.onEmptyLongPressed = { trackPos, snappedStep ->
+            selectTrackByListPos(trackPos)
+            val popup = PopupMenu(this, arrangementView)
+            if (copiedClip != null) {
+                popup.menu.add(0, 1, 1, "Paste Clip")
+            }
+            popup.menu.add(0, 2, 2, "Create New Clip")
+            popup.menu.add(0, 3, 3, "Duplicate Track")
+            popup.setOnMenuItemClickListener { item ->
+                val t = tracks.getOrNull(trackPos) ?: return@setOnMenuItemClickListener true
+                when (item.itemId) {
+                    1 -> {
+                        copiedClip?.let { src ->
+                            val pasted = DawClip(System.nanoTime(), snappedStep, src.lengthSteps, src.notes.toMutableSet())
+                            t.clips.add(pasted)
+                            selectedClipId = pasted.id
+                            syncTrackToEngine(t)
+                            arrangementView.tracks = tracks.toList()
+                            arrangementView.selectedClipId = pasted.id
+                            triggerAutosave()
+                        }
+                    }
+                    2 -> {
+                        val created = DawClip(System.nanoTime(), snappedStep, arrangementView.gridStepSize)
+                        t.clips.add(created)
+                        selectedClipId = created.id
+                        arrangementView.tracks = tracks.toList()
+                        arrangementView.selectedClipId = created.id
+                        triggerAutosave()
+                    }
+                    3 -> {
+                        addTrackFromCatalog(t.catalogItem, autoSelect = true)
+                    }
+                }
+                true
+            }
+            popup.show()
+        }
+    }
+
+    private fun showCrashRecoveryDialog() {
+        AlertDialog.Builder(this)
+            .setTitle("Recover Unsaved Session?")
+            .setMessage("Dove closed unexpectedly during your last session. Would you like to recover your latest autosave checkpoint?")
+            .setPositiveButton("Recover Checkpoint") { _, _ ->
+                val loaded = ProjectManager.loadAutosaveCheckpoint(this)
+                if (loaded != null) {
+                    applyLoadedProject(loaded)
+                } else {
+                    showStartupProjectDialog()
+                }
+            }
+            .setNegativeButton("Start Fresh") { _, _ ->
+                showStartupProjectDialog()
+            }
+            .show()
+    }
+
+    private fun triggerAutosave() {
+        if (tracks.isNotEmpty()) {
+            ProjectManager.saveAutosaveCheckpoint(this, currentProjectName, bpm, tracks)
+        }
+    }
+
+    private fun loadStarterTemplate() {
+        clearAllTracks()
+        addTrackFromCatalog(InstrumentCatalog.items[0], autoSelect = true)
+        addTrackFromCatalog(InstrumentCatalog.items[1], autoSelect = false)
+        addTrackFromCatalog(InstrumentCatalog.items[2], autoSelect = false)
+        currentProjectName = "Starter_Project"
+    }
+
+    private fun loadEmptyProject() {
+        clearAllTracks()
+        addTrackFromCatalog(InstrumentCatalog.items[0], autoSelect = true)
+        currentProjectName = "Untitled"
+    }
+
+    private fun clearAllTracks() {
+        for (t in tracks) {
+            AudioEngine.nativeSetTrackActive(t.index, false)
+            AudioEngine.nativeClearTrackEvents(t.index)
+        }
+        tracks.clear()
+        selectedTrackIdx = 0
+        selectedClipId = null
+    }
+
+    private fun showStartupProjectDialog() {
+        val recent = ProjectManager.listRecentProjects(this)
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(40, 24, 40, 16)
+        }
+        layout.addView(TextView(this).apply {
+            text = "Welcome to Dove DAW"
+            textSize = 18f
+            setTextColor(Color.parseColor("#38BDF8"))
+            setPadding(0, 0, 0, 16)
+        })
+
+        val dlg = AlertDialog.Builder(this)
+            .setView(layout)
+            .setCancelable(true)
+            .create()
+
+        layout.addView(styledDialogBtn("New Project (Grand + Synth + Drums)", "#0284C7") {
+            loadStarterTemplate()
+            checkStorageAndLoadPiano()
+            dlg.dismiss()
+        })
+        layout.addView(styledDialogBtn("New Empty Project", "#1E293B") {
+            loadEmptyProject()
+            checkStorageAndLoadPiano()
+            dlg.dismiss()
+        })
+        layout.addView(styledDialogBtn("Open Project from File / Folder...", "#1E293B") {
+            dlg.dismiss()
+            projectFilePicker.launch(arrayOf("*/*"))
+        })
+
+        if (recent.isNotEmpty()) {
+            layout.addView(TextView(this).apply {
+                text = "Recent Projects"
+                textSize = 13f
+                setTextColor(Color.parseColor("#F59E0B"))
+                setPadding(0, 16, 0, 8)
+            })
+            for (f in recent.take(5)) {
+                layout.addView(styledDialogBtn(f.nameWithoutExtension, "#171E2B") {
+                    ProjectManager.loadProjectFromFile(f)?.let { applyLoadedProject(it) }
+                    dlg.dismiss()
+                })
+            }
+        }
+        dlg.show()
+    }
+
+    private fun styledDialogBtn(label: String, hex: String, onClick: () -> Unit): Button {
+        return Button(this).apply {
+            text = label
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.parseColor(hex))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = 8 }
+            setOnClickListener { onClick() }
+        }
+    }
+
+    private fun applyLoadedProject(proj: ProjectManager.LoadedProject) {
+        clearAllTracks()
+        currentProjectName = proj.name
+        bpm = proj.bpm
+        AudioEngine.nativeSetBpm(bpm)
+        findViewById<TextView>(R.id.txtBpm).text = "${bpm.toInt()} BPM"
+
+        for (spec in proj.trackSpecs) {
+            val item = InstrumentCatalog.items.firstOrNull { it.id == spec.instrumentId }
+                ?: InstrumentCatalog.items[0]
+            addTrackFromCatalog(item, autoSelect = false)
+            val t = tracks.lastOrNull() ?: continue
+            t.name = spec.name
+            t.volume = spec.volume
+            t.pan = spec.pan
+            t.mute = spec.mute
+            t.solo = spec.solo
+            t.samplerAttack = spec.sA
+            t.samplerDecay = spec.sD
+            t.samplerSustain = spec.sS
+            t.samplerRelease = spec.sR
+            t.clips.clear()
+            t.clips.addAll(spec.clips)
+            AudioEngine.nativeSetTrackVolume(t.index, t.volume)
+            AudioEngine.nativeSetTrackMute(t.index, t.mute)
+            AudioEngine.nativeSetTrackSolo(t.index, t.solo)
+            AudioEngine.nativeSetSamplerAdsr(t.index, t.samplerAttack, t.samplerDecay, t.samplerSustain, t.samplerRelease)
+            if (spec.presetName.isNotBlank() && item.engineType == DawEngineType.POLYSYNTH) {
+                SynthPresets.all.firstOrNull { it.name == spec.presetName }?.let {
+                    SynthPresets.applyPreset(t, it)
+                }
+            }
+            for ((slot, fxId, params) in spec.fx) {
+                val fx = DawFx.values().firstOrNull { it.id == fxId } ?: continue
+                t.fxSlots[slot] = fx
+                t.fxParams[slot] = params
+                AudioEngine.nativeSetFxSlot(t.index, slot, fx.id, true)
+                for (p in fx.paramNames.indices) {
+                    AudioEngine.nativeSetFxParam(t.index, slot, p, params[p])
+                }
+            }
+            syncTrackToEngine(t)
+        }
+        if (tracks.isEmpty()) loadStarterTemplate()
+        selectTrackByListPos(0)
+        Toast.makeText(this, "Loaded ${proj.name}", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showSaveDialog() {
+        val input = EditText(this).apply { setText(currentProjectName) }
+        AlertDialog.Builder(this)
+            .setTitle("Save Dove Project")
+            .setView(input)
+            .setPositiveButton("Save") { _, _ ->
+                currentProjectName = input.text.toString().ifBlank { "Untitled" }
+                val file = ProjectManager.saveProject(this, currentProjectName, bpm, tracks)
+                Toast.makeText(this, "Saved: ${file.name}", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showExportDialog() {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(40, 24, 40, 16)
+        }
+        val nameInput = EditText(this).apply {
+            setText("${currentProjectName}_mix")
+            hint = "Output filename"
+        }
+        val srOptions = listOf("44100 Hz", "48000 Hz", "96000 Hz")
+        val srValues = listOf(44100, 48000, 96000)
+        val bitOptions = listOf("16-bit PCM WAV", "24-bit PCM WAV", "32-bit Float WAV")
+        val bitValues = listOf(16, 24, 32)
+        val barsOptions = listOf("1 Bar (4 beats)", "2 Bars (8 beats)", "4 Bars (16 beats)")
+        val barsValues = listOf(1, 2, 4)
+
+        val srSpin = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, srOptions)
+            setSelection(1)
+        }
+        val bitSpin = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, bitOptions)
+            setSelection(0)
+        }
+        val barsSpin = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, barsOptions)
+            setSelection(2)
+        }
+
+        box.addView(TextView(this).apply { text = "File Name" })
+        box.addView(nameInput)
+        box.addView(TextView(this).apply { text = "Sample Rate"; setPadding(0, 12, 0, 0) })
+        box.addView(srSpin)
+        box.addView(TextView(this).apply { text = "Audio Format & Bit Depth"; setPadding(0, 12, 0, 0) })
+        box.addView(bitSpin)
+        box.addView(TextView(this).apply { text = "Length"; setPadding(0, 12, 0, 0) })
+        box.addView(barsSpin)
+
+        AlertDialog.Builder(this)
+            .setTitle("Export Audio")
+            .setView(box)
+            .setPositiveButton("Export WAV") { _, _ ->
+                val sr = srValues[srSpin.selectedItemPosition]
+                val bits = bitValues[bitSpin.selectedItemPosition]
+                val bars = barsValues[barsSpin.selectedItemPosition]
+                val outName = nameInput.text.toString()
+                Toast.makeText(this, "Rendering audio...", Toast.LENGTH_SHORT).show()
+                thread {
+                    val outFile = ProjectManager.exportWav(this, outName, bpm, sr, bits, bars)
+                    runOnUiThread {
+                        Toast.makeText(this, "Exported to:\n${outFile.absolutePath}", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun findPianoInsFile(): File? {
+        val candidates = listOfNotNull(
+            getExternalFilesDir(null)?.let { File(it, "PianoOne_SampleSet/Piano1.ins") },
+            getExternalFilesDir(null)?.let { File(it, "samples/piano/Piano1.ins") },
+            File(filesDir, "PianoOne_SampleSet/Piano1.ins"),
+            File("/sdcard/Music/PianoOne_SampleSet/Piano1.ins")
+        )
+        return candidates.firstOrNull { it.exists() && it.canRead() }
+    }
+
+    private fun checkStorageAndLoadPiano() {
+        val localIns = findPianoInsFile()
+        if (localIns != null) {
+            autoLoadGrandPiano()
             return
         }
-        thread {
-            val res = InsRepository.tryLoadDefaultPath()
-            if (res != null && res.success) {
-                runOnUiThread { applyLoadResult(res) }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE)
+            == PackageManager.PERMISSION_GRANTED
+        ) {
+            autoLoadGrandPiano()
+        } else {
+            permLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+    }
+
+    private fun autoLoadGrandPiano() {
+        val pianoTrack = tracks.firstOrNull { it.catalogItem.engineType == DawEngineType.GRAND } ?: return
+        val insFile = findPianoInsFile()
+        if (insFile != null) {
+            pianoTrack.sampleStatus = "Loading Piano1.ins..."
+            rebuildTrackList()
+            thread {
+                val res = SampleLoader.loadInsFromFile(pianoTrack.index, insFile)
+                runOnUiThread {
+                    pianoTrack.sampleStatus = res.message
+                    rebuildTrackList()
+                    if (instrumentScroll.visibility == View.VISIBLE) rebuildInstrumentPanel()
+                }
+            }
+        } else {
+            pianoTrack.sampleStatus = "Tap VST to load Piano1.ins"
+            rebuildTrackList()
+        }
+    }
+
+    private fun recordNoteToTrack(t: DawTrackState, note: Int) {
+        val beat = AudioEngine.nativeGetPlayheadBeat()
+        val globalStep = ((beat / 0.25).toInt()) % 64
+        val targetClip = t.clips.firstOrNull { globalStep >= it.startStep && globalStep < it.startStep + it.lengthSteps }
+            ?: DawClip(System.nanoTime(), (globalStep / 16) * 16, 16).also { t.clips.add(it) }
+        targetClip.notes.add(Pair(globalStep - targetClip.startStep, note))
+        syncTrackToEngine(t)
+        runOnUiThread {
+            pianoRoll.invalidate()
+            arrangementView.tracks = tracks.toList()
+        }
+    }
+
+    private fun handleIncomingNote(note: Int, velocity: Int, isOn: Boolean) {
+        val t = tracks.getOrNull(selectedTrackIdx) ?: return
+        val status = if (isOn) 0x90 else 0x80
+        AudioEngine.nativePushTrackMidi(t.index, status, note, velocity)
+        if (isRecording && isPlaying && isOn) {
+            recordNoteToTrack(t, note)
+        }
+    }
+
+    private fun setupTransportAndMenu() {
+        val btnMenu = findViewById<Button>(R.id.btnMenu)
+        val btnToggleBrowser = findViewById<Button>(R.id.btnToggleBrowser)
+        val btnPlay = findViewById<ImageButton>(R.id.btnPlay)
+        val btnStop = findViewById<ImageButton>(R.id.btnStop)
+        val btnRec = findViewById<ImageButton>(R.id.btnRecord)
+        val btnClick = findViewById<Button>(R.id.btnMetronome)
+        val txtBpm = findViewById<TextView>(R.id.txtBpm)
+
+        btnMenu.setOnClickListener { anchor ->
+            val popup = PopupMenu(this, anchor)
+            popup.menu.add(0, 1, 1, "New Project...")
+            popup.menu.add(0, 2, 2, "Save Project")
+            popup.menu.add(0, 3, 3, "Open Project...")
+            popup.menu.add(0, 4, 4, "Export Audio (WAV)...")
+            popup.setOnMenuItemClickListener { item ->
+                when (item.itemId) {
+                    1 -> showStartupProjectDialog()
+                    2 -> showSaveDialog()
+                    3 -> projectFilePicker.launch(arrayOf("*/*"))
+                    4 -> showExportDialog()
+                }
+                true
+            }
+            popup.show()
+        }
+
+        btnToggleBrowser.setOnClickListener {
+            val visible = browserColumn.visibility == View.VISIBLE
+            browserColumn.visibility = if (visible) View.GONE else View.VISIBLE
+            btnToggleBrowser.text = if (visible) "▶ Browser" else "◀ Browser"
+        }
+
+        btnPlay.setOnClickListener {
+            isPlaying = !isPlaying
+            AudioEngine.nativeSetPlaying(isPlaying)
+            btnPlay.setImageResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
+        }
+
+        btnStop.setOnClickListener {
+            isPlaying = false
+            isRecording = false
+            AudioEngine.nativeSetPlaying(false)
+            AudioEngine.nativeSetRecording(false)
+            AudioEngine.nativeSetPlayheadBeat(0.0)
+            arrangementView.playheadBeat = 0f
+            pianoRoll.playheadBeat = -1f
+            btnPlay.setImageResource(R.drawable.ic_play)
+            btnRec.setBackgroundColor(Color.parseColor("#1E293B"))
+        }
+
+        btnRec.setOnClickListener {
+            isRecording = !isRecording
+            AudioEngine.nativeSetRecording(isRecording)
+            btnRec.setBackgroundColor(
+                if (isRecording) Color.parseColor("#7F1D1D") else Color.parseColor("#1E293B")
+            )
+            if (isRecording && !isPlaying) {
+                isPlaying = true
+                AudioEngine.nativeSetPlaying(true)
+                btnPlay.setImageResource(R.drawable.ic_pause)
+            }
+        }
+
+        btnClick.setOnClickListener {
+            metronomeOn = !metronomeOn
+            AudioEngine.nativeSetMetronome(metronomeOn)
+            btnClick.text = if (metronomeOn) "Click: ON" else "Click: OFF"
+        }
+
+        findViewById<Button>(R.id.btnBpmDown).setOnClickListener {
+            bpm = (bpm - 5f).coerceAtLeast(40f)
+            AudioEngine.nativeSetBpm(bpm)
+            txtBpm.text = "${bpm.toInt()} BPM"
+        }
+
+        findViewById<Button>(R.id.btnBpmUp).setOnClickListener {
+            bpm = (bpm + 5f).coerceAtMost(240f)
+            AudioEngine.nativeSetBpm(bpm)
+            txtBpm.text = "${bpm.toInt()} BPM"
+        }
+
+        findViewById<Button>(R.id.btnToggleKeys).setOnClickListener {
+            pianoKeyboard.visibility =
+                if (pianoKeyboard.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        }
+
+        findViewById<Button>(R.id.btnAddTrack).setOnClickListener {
+            addTrackFromCatalog(InstrumentCatalog.items[1], autoSelect = true)
+        }
+    }
+
+    private fun setupBrowser() {
+        val btnInst = findViewById<Button>(R.id.btnBrowserInst)
+        val btnFx = findViewById<Button>(R.id.btnBrowserFx)
+
+        btnInst.setOnClickListener {
+            showingBrowserFx = false
+            btnInst.setBackgroundColor(Color.parseColor("#0284C7"))
+            btnFx.setBackgroundColor(Color.parseColor("#1E293B"))
+            rebuildBrowser()
+        }
+
+        btnFx.setOnClickListener {
+            showingBrowserFx = true
+            btnFx.setBackgroundColor(Color.parseColor("#0284C7"))
+            btnInst.setBackgroundColor(Color.parseColor("#1E293B"))
+            rebuildBrowser()
+        }
+
+        rebuildBrowser()
+    }
+
+    private fun rebuildBrowser() {
+        browserListContainer.removeAllViews()
+        if (!showingBrowserFx) {
+            for (item in InstrumentCatalog.items) {
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(8, 8, 8, 8)
+                    background = pillDrawable("#1B2230", "#283244", 12f)
+                    setOnLongClickListener { v ->
+                        val clip = ClipData.newPlainText("INST", "INST:${item.id}")
+                        v.startDragAndDrop(clip, View.DragShadowBuilder(v), null, 0)
+                        true
+                    }
+                }
+                val info = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                info.addView(TextView(this).apply {
+                    text = item.name
+                    setTextColor(Color.WHITE)
+                    textSize = 11f
+                })
+                info.addView(TextView(this).apply {
+                    text = item.category
+                    setTextColor(Color.parseColor(item.badgeColor))
+                    textSize = 10f
+                })
+                val addBtn = Button(this).apply {
+                    text = "+"
+                    textSize = 12f
+                    setTextColor(Color.parseColor("#38BDF8"))
+                    background = pillDrawable("#0F172A", "#38BDF8", 10f)
+                    setOnClickListener { addTrackFromCatalog(item, autoSelect = true) }
+                }
+                row.addView(info)
+                row.addView(addBtn, LinearLayout.LayoutParams(70, 66))
+                browserListContainer.addView(row, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = 5 })
+            }
+        } else {
+            for (fx in DawFx.values().filter { it != DawFx.NONE }) {
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(8, 8, 8, 8)
+                    background = pillDrawable("#1B2230", "#283244", 12f)
+                    setOnLongClickListener { v ->
+                        val clip = ClipData.newPlainText("FX", "FX:${fx.ordinal}")
+                        v.startDragAndDrop(clip, View.DragShadowBuilder(v), null, 0)
+                        true
+                    }
+                }
+                val info = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                info.addView(TextView(this).apply {
+                    text = fx.displayName
+                    setTextColor(Color.WHITE)
+                    textSize = 11f
+                })
+                info.addView(TextView(this).apply {
+                    text = "Drag onto track"
+                    setTextColor(Color.parseColor("#F59E0B"))
+                    textSize = 10f
+                })
+                val addBtn = Button(this).apply {
+                    text = "+"
+                    textSize = 12f
+                    setTextColor(Color.parseColor("#F59E0B"))
+                    background = pillDrawable("#0F172A", "#F59E0B", 10f)
+                    setOnClickListener {
+                        tracks.getOrNull(selectedTrackIdx)?.let { addFxToTrack(it, fx) }
+                    }
+                }
+                row.addView(info)
+                row.addView(addBtn, LinearLayout.LayoutParams(70, 66))
+                browserListContainer.addView(row, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = 5 })
             }
         }
     }
 
-    private fun loadInsUriAsync(uri: Uri) {
-        binding.tvInsStatus.text = "Loading .ins..."
-        thread {
-            val res = InsRepository.loadFromUri(this, uri)
-            runOnUiThread { applyLoadResult(res) }
+    private fun setupTrackViewDropTarget() {
+        val trackColumn = findViewById<View>(R.id.trackViewColumn)
+        trackColumn.setOnDragListener { _, event ->
+            when (event.action) {
+                DragEvent.ACTION_DRAG_STARTED -> true
+                DragEvent.ACTION_DROP -> {
+                    val payload = event.clipData?.getItemAt(0)?.text?.toString() ?: return@setOnDragListener false
+                    if (payload.startsWith("INST:")) {
+                        val id = payload.removePrefix("INST:")
+                        InstrumentCatalog.items.firstOrNull { it.id == id }?.let {
+                            addTrackFromCatalog(it, autoSelect = true)
+                        }
+                        true
+                    } else false
+                }
+                else -> true
+            }
         }
     }
 
-    private fun applyLoadResult(res: InsRepository.LoadResult) {
-        if (res.success) {
-            val keys = if (res.layers > 0) res.samples / res.layers else res.samples
-            binding.tvInsStatus.text = "${res.displayName} • ${keys}k × ${res.layers}L (DFD)"
-            binding.tvInsStatus.setTextColor(Color.parseColor("#81C784"))
-        } else {
-            binding.tvInsStatus.text = "Failed to load ${res.displayName}"
-            binding.tvInsStatus.setTextColor(Color.parseColor("#E57373"))
-            Toast.makeText(this, "Could not load .ins file", Toast.LENGTH_SHORT).show()
+    private fun addTrackFromCatalog(item: InstrumentCatalogItem, autoSelect: Boolean) {
+        if (tracks.size >= 64) return
+        val newIdx = (0 until 64).firstOrNull { idx -> tracks.none { it.index == idx } } ?: return
+        val t = DawTrackState(
+            index = newIdx,
+            name = item.name,
+            catalogItem = item,
+            armed = tracks.isEmpty()
+        )
+        t.clips.add(DawClip(System.nanoTime(), 0, 16))
+        tracks.add(t)
+
+        AudioEngine.nativeSetTrackActive(t.index, true)
+        AudioEngine.nativeSetTrackInstrument(t.index, item.engineType.id)
+        AudioEngine.nativeSetTrackVolume(t.index, t.volume)
+        AudioEngine.nativeSetSamplerAdsr(t.index, t.samplerAttack, t.samplerDecay, t.samplerSustain, t.samplerRelease)
+
+        if (item.engineType == DawEngineType.POLYSYNTH) {
+            SynthPresets.applyPreset(t, SynthPresets.all.first())
+        } else if (item.assetFolder != null) {
+            t.sampleStatus = "Loading..."
+            thread {
+                val res = SampleLoader.loadAssetInstrument(this, t.index, item.assetFolder)
+                runOnUiThread {
+                    t.sampleStatus = res.message
+                    rebuildTrackList()
+                    if (tracks.getOrNull(selectedTrackIdx)?.index == t.index && instrumentScroll.visibility == View.VISIBLE) {
+                        rebuildInstrumentPanel()
+                    }
+                }
+            }
+        } else if (item.engineType == DawEngineType.GRAND) {
+            val insFile = findPianoInsFile()
+            if (insFile != null) {
+                thread {
+                    val res = SampleLoader.loadInsFromFile(t.index, insFile)
+                    runOnUiThread {
+                        t.sampleStatus = res.message
+                        rebuildTrackList()
+                    }
+                }
+            }
         }
+
+        if (autoSelect) {
+            selectedClipId = t.clips.firstOrNull()?.id
+            selectTrackByListPos(tracks.size - 1)
+        } else {
+            rebuildTrackList()
+        }
+    }
+
+    private fun addFxToTrack(t: DawTrackState, fx: DawFx) {
+        val emptySlot = t.fxSlots.indexOfFirst { it == DawFx.NONE }
+        val slot = if (emptySlot >= 0) emptySlot else 7
+        t.fxSlots[slot] = fx
+        t.fxEnabled[slot] = true
+        AudioEngine.nativeSetFxSlot(t.index, slot, fx.id, true)
+        for (p in fx.paramNames.indices) {
+            AudioEngine.nativeSetFxParam(t.index, slot, p, t.fxParams[slot][p])
+        }
+        rebuildTrackList()
+        if (fxScroll.visibility == View.VISIBLE && tracks.getOrNull(selectedTrackIdx)?.index == t.index) {
+            rebuildFxPanel()
+        }
+    }
+
+    private fun showWorkspaceTab(which: Int) {
+        val tabArr = findViewById<Button>(R.id.tabArrangement)
+        val tabSeq = findViewById<Button>(R.id.tabSequencer)
+        val tabInst = findViewById<Button>(R.id.tabInstrument)
+        val tabFx = findViewById<Button>(R.id.tabFx)
+        val btnAuto = findViewById<Button>(R.id.btnAutoToggle)
+        val btnClear = findViewById<Button>(R.id.btnClearRoll)
+        val gridSpin = findViewById<Spinner>(R.id.spinnerGridSize)
+        val zoomOut = findViewById<Button>(R.id.btnZoomOut)
+        val zoomIn = findViewById<Button>(R.id.btnZoomIn)
+
+        arrangementView.visibility = if (which == 0) View.VISIBLE else View.GONE
+        pianoRoll.visibility = if (which == 1) View.VISIBLE else View.GONE
+        instrumentScroll.visibility = if (which == 2) View.VISIBLE else View.GONE
+        fxScroll.visibility = if (which == 3) View.VISIBLE else View.GONE
+
+        gridSpin.visibility = if (which == 0) View.VISIBLE else View.GONE
+        zoomOut.visibility = if (which == 0) View.VISIBLE else View.GONE
+        zoomIn.visibility = if (which == 0) View.VISIBLE else View.GONE
+        btnAuto.visibility = if (which == 1) View.VISIBLE else View.GONE
+        btnClear.visibility = if (which == 1) View.VISIBLE else View.GONE
+
+        tabArr.setBackgroundColor(Color.parseColor(if (which == 0) "#0284C7" else "#1E293B"))
+        tabSeq.setBackgroundColor(Color.parseColor(if (which == 1) "#0284C7" else "#1E293B"))
+        tabInst.setBackgroundColor(Color.parseColor(if (which == 2) "#0284C7" else "#1E293B"))
+        tabFx.setBackgroundColor(Color.parseColor(if (which == 3) "#0284C7" else "#1E293B"))
+
+        if (which == 0) arrangementView.invalidate()
+        if (which == 2) rebuildInstrumentPanel()
+        if (which == 3) rebuildFxPanel()
+    }
+
+    private fun setupWorkspaceTabs() {
+        val btnAuto = findViewById<Button>(R.id.btnAutoToggle)
+        val btnClear = findViewById<Button>(R.id.btnClearRoll)
+
+        findViewById<Button>(R.id.tabArrangement).setOnClickListener { showWorkspaceTab(0) }
+        findViewById<Button>(R.id.tabSequencer).setOnClickListener { showWorkspaceTab(1) }
+        findViewById<Button>(R.id.tabInstrument).setOnClickListener { showWorkspaceTab(2) }
+        findViewById<Button>(R.id.tabFx).setOnClickListener { showWorkspaceTab(3) }
+
+        btnAuto.setOnClickListener {
+            pianoRoll.automationMode = !pianoRoll.automationMode
+            btnAuto.text = if (pianoRoll.automationMode) "Mode: Auto" else "Mode: Notes"
+        }
+
+        btnClear.setOnClickListener {
+            val t = tracks.getOrNull(selectedTrackIdx) ?: return@setOnClickListener
+            if (pianoRoll.automationMode) {
+                t.automation.clear()
+            } else {
+                val sel = t.clips.firstOrNull { it.id == pianoRoll.selectedClipId }
+                sel?.notes?.clear()
+            }
+            syncTrackToEngine(t)
+            pianoRoll.invalidate()
+            arrangementView.invalidate()
+        }
+    }
+
+    private fun rebuildTrackList() {
+        trackListContainer.removeAllViews()
+        arrangementView.tracks = tracks.toList()
+        arrangementView.selectedPos = selectedTrackIdx
+        arrangementView.selectedClipId = selectedClipId
+
+        tracks.forEachIndexed { listPos, t ->
+            val isSelected = listPos == selectedTrackIdx
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(10, 8, 10, 8)
+                background = pillDrawable(
+                    if (isSelected) "#1E293B" else "#171E2B",
+                    if (isSelected) "#38BDF8" else "#283244",
+                    12f
+                )
+                setOnClickListener { selectTrackByListPos(listPos) }
+                setOnDragListener { _, event ->
+                    when (event.action) {
+                        DragEvent.ACTION_DRAG_STARTED -> true
+                        DragEvent.ACTION_DROP -> {
+                            val payload = event.clipData?.getItemAt(0)?.text?.toString() ?: return@setOnDragListener false
+                            if (payload.startsWith("FX:")) {
+                                val fxOrd = payload.removePrefix("FX:").toIntOrNull() ?: return@setOnDragListener false
+                                val fx = DawFx.values().getOrNull(fxOrd) ?: return@setOnDragListener false
+                                addFxToTrack(t, fx)
+                                selectTrackByListPos(listPos)
+                                true
+                            } else if (payload.startsWith("INST:")) {
+                                val id = payload.removePrefix("INST:")
+                                InstrumentCatalog.items.firstOrNull { it.id == id }?.let {
+                                    addTrackFromCatalog(it, autoSelect = true)
+                                }
+                                true
+                            } else false
+                        }
+                        else -> true
+                    }
+                }
+            }
+
+            val topRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            topRow.addView(TextView(this).apply {
+                text = "${listPos + 1}. ${t.name}"
+                setTextColor(Color.WHITE)
+                textSize = 12f
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            if (tracks.size > 1) {
+                topRow.addView(Button(this).apply {
+                    text = "×"
+                    textSize = 11f
+                    setTextColor(Color.parseColor("#94A3B8"))
+                    setBackgroundColor(Color.TRANSPARENT)
+                    setOnClickListener {
+                        AudioEngine.nativeSetTrackActive(t.index, false)
+                        tracks.removeAt(listPos)
+                        selectedTrackIdx = selectedTrackIdx.coerceIn(0, tracks.size - 1)
+                        selectTrackByListPos(selectedTrackIdx)
+                    }
+                }, LinearLayout.LayoutParams(52, 52))
+            }
+            card.addView(topRow)
+
+            card.addView(TextView(this).apply {
+                text = "${t.catalogItem.category} • ${t.sampleStatus}"
+                setTextColor(Color.parseColor(t.catalogItem.badgeColor))
+                textSize = 10f
+                setPadding(0, 0, 0, 4)
+            })
+
+            val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val btnM = Button(this).apply {
+                text = "M"
+                textSize = 10f
+                setPadding(0, 0, 0, 0)
+                setTextColor(Color.WHITE)
+                background = pillDrawable(if (t.mute) "#DC2626" else "#0F172A", if (t.mute) "#F87171" else "#334155", 10f)
+                setOnClickListener {
+                    t.mute = !t.mute
+                    AudioEngine.nativeSetTrackMute(t.index, t.mute)
+                    rebuildTrackList()
+                }
+            }
+            val btnS = Button(this).apply {
+                text = "S"
+                textSize = 10f
+                setPadding(0, 0, 0, 0)
+                setTextColor(if (t.solo) Color.BLACK else Color.WHITE)
+                background = pillDrawable(if (t.solo) "#F59E0B" else "#0F172A", if (t.solo) "#FBBF24" else "#334155", 10f)
+                setOnClickListener {
+                    t.solo = !t.solo
+                    AudioEngine.nativeSetTrackSolo(t.index, t.solo)
+                    rebuildTrackList()
+                }
+            }
+            val activeFxCount = t.fxSlots.count { it != DawFx.NONE }
+            val btnFx = Button(this).apply {
+                text = if (activeFxCount > 0) "FX·$activeFxCount" else "FX"
+                textSize = 10f
+                setPadding(0, 0, 0, 0)
+                setTextColor(if (activeFxCount > 0) Color.parseColor("#38BDF8") else Color.parseColor("#94A3B8"))
+                background = pillDrawable("#0F172A", if (activeFxCount > 0) "#38BDF8" else "#334155", 10f)
+                setOnClickListener {
+                    selectTrackByListPos(listPos)
+                    showWorkspaceTab(3)
+                }
+            }
+            val volBar = SeekBar(this).apply {
+                max = 150
+                progress = (t.volume * 100).toInt()
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                        if (fromUser) {
+                            t.volume = p / 100f
+                            AudioEngine.nativeSetTrackVolume(t.index, t.volume)
+                        }
+                    }
+                    override fun onStartTrackingTouch(sb: SeekBar?) {}
+                    override fun onStopTrackingTouch(sb: SeekBar?) {}
+                })
+            }
+            controls.addView(btnM, LinearLayout.LayoutParams(54, 52))
+            controls.addView(btnS, LinearLayout.LayoutParams(54, 52).apply { marginStart = 4 })
+            controls.addView(btnFx, LinearLayout.LayoutParams(74, 52).apply { marginStart = 4 })
+            controls.addView(volBar)
+            card.addView(controls)
+
+            trackListContainer.addView(card, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = 6 })
+        }
+    }
+
+    private fun selectTrackByListPos(pos: Int) {
+        if (pos !in tracks.indices) return
+        selectedTrackIdx = pos
+        val t = tracks[pos]
+        if (selectedClipId == null || t.clips.none { it.id == selectedClipId }) {
+            selectedClipId = t.clips.firstOrNull()?.id
+        }
+        pianoRoll.bindTrack(t, selectedClipId)
+        rebuildTrackList()
+        if (instrumentScroll.visibility == View.VISIBLE) rebuildInstrumentPanel()
+        if (fxScroll.visibility == View.VISIBLE) rebuildFxPanel()
+    }
+
+    private fun syncTrackToEngine(t: DawTrackState) {
+        AudioEngine.nativeClearTrackEvents(t.index)
+        for (clip in t.clips) {
+            for ((relStep, note) in clip.notes) {
+                val beat = (clip.startStep + relStep) * 0.25
+                AudioEngine.nativeAddTrackEvent(t.index, beat, 0x90, note, 105)
+                AudioEngine.nativeAddTrackEvent(t.index, beat + 0.22, 0x80, note, 0)
+            }
+        }
+    }
+
+    private fun addSamplerAdsrCard(parent: LinearLayout, t: DawTrackState) {
+        val envView = EnvelopeView(this).apply {
+            title = "Instrument ADSR"
+            strokeColor = Color.parseColor("#38BDF8")
+            setAdsr(t.samplerAttack, t.samplerDecay, t.samplerSustain, t.samplerRelease)
+        }
+        val kA = RotaryKnobView(this).apply { label = "Atk"; value = t.samplerAttack }
+        val kD = RotaryKnobView(this).apply { label = "Dec"; value = t.samplerDecay }
+        val kS = RotaryKnobView(this).apply { label = "Sus"; value = t.samplerSustain }
+        val kR = RotaryKnobView(this).apply { label = "Rel"; value = t.samplerRelease }
+
+        fun pushAdsr() {
+            AudioEngine.nativeSetSamplerAdsr(t.index, t.samplerAttack, t.samplerDecay, t.samplerSustain, t.samplerRelease)
+            envView.setAdsr(t.samplerAttack, t.samplerDecay, t.samplerSustain, t.samplerRelease)
+        }
+
+        kA.onValueChanged = { t.samplerAttack = it; pushAdsr() }
+        kD.onValueChanged = { t.samplerDecay = it; pushAdsr() }
+        kS.onValueChanged = { t.samplerSustain = it; pushAdsr() }
+        kR.onValueChanged = { t.samplerRelease = it; pushAdsr() }
+        envView.onAdsrChanged = { a, d, s, r ->
+            t.samplerAttack = a; t.samplerDecay = d; t.samplerSustain = s; t.samplerRelease = r
+            kA.value = a; kD.value = d; kS.value = s; kR.value = r
+            AudioEngine.nativeSetSamplerAdsr(t.index, a, d, s, r)
+        }
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(12, 10, 12, 10)
+            background = pillDrawable("#171E2B", "#283244", 12f)
+        }
+        card.addView(TextView(this).apply {
+            text = "VOLUME ENVELOPE (Drag nodes or turn knobs)"
+            setTextColor(Color.parseColor("#F59E0B"))
+            textSize = 11f
+            setPadding(0, 0, 0, 6)
+        })
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row.addView(envView, LinearLayout.LayoutParams(0, 145, 0.44f).apply { marginEnd = 8 })
+        val kRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        kRow.addView(kA); kRow.addView(kD); kRow.addView(kS); kRow.addView(kR)
+        row.addView(kRow, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.56f))
+        card.addView(row)
+        parent.addView(card, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = 8 })
+    }
+
+    private fun rebuildInstrumentPanel() {
+        instrumentPanel.removeAllViews()
+        val t = tracks.getOrNull(selectedTrackIdx) ?: return
+
+        when (t.catalogItem.engineType) {
+            DawEngineType.POLYSYNTH -> {
+                SynthVstBuilder.build(this, instrumentPanel, t) {
+                    t.sampleStatus = t.synth.presetName
+                    rebuildTrackList()
+                }
+            }
+            DawEngineType.GRAND -> {
+                val card = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(16, 16, 16, 16)
+                    background = pillDrawable("#171E2B", "#F59E0B", 16f)
+                }
+                card.addView(TextView(this).apply {
+                    text = "DOVE GRAND PIANO"
+                    setTextColor(Color.parseColor("#F59E0B"))
+                    textSize = 18f
+                })
+                card.addView(TextView(this).apply {
+                    text = "Concert Grand • PianoOne (.ins) Sample Engine"
+                    setTextColor(Color.parseColor("#94A3B8"))
+                    textSize = 12f
+                    setPadding(0, 4, 0, 10)
+                })
+                card.addView(TextView(this).apply {
+                    text = "Status: ${t.sampleStatus}"
+                    setTextColor(Color.WHITE)
+                    textSize = 13f
+                    setPadding(0, 0, 0, 12)
+                })
+                val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                btnRow.addView(Button(this).apply {
+                    text = "Reload Piano1.ins"
+                    setTextColor(Color.WHITE)
+                    background = pillDrawable("#0284C7", "#38BDF8", 12f)
+                    setOnClickListener { autoLoadGrandPiano() }
+                }, LinearLayout.LayoutParams(0, 82, 1f).apply { marginEnd = 8 })
+                btnRow.addView(Button(this).apply {
+                    text = "Browse Folder..."
+                    setTextColor(Color.WHITE)
+                    background = pillDrawable("#1E293B", "#475569", 12f)
+                    setOnClickListener { folderPicker.launch(null) }
+                }, LinearLayout.LayoutParams(0, 82, 1f))
+                card.addView(btnRow)
+                instrumentPanel.addView(card)
+                addSamplerAdsrCard(instrumentPanel, t)
+            }
+            DawEngineType.PADS -> {
+                instrumentPanel.addView(TextView(this).apply {
+                    text = "DOVE DRUM PADS (4x4 CC0 Percussion Kit)"
+                    setTextColor(Color.parseColor("#EF4444"))
+                    textSize = 15f
+                    setPadding(0, 0, 0, 10)
+                })
+                val padNames = listOf(
+                    "Kick", "Snare", "CH Hat", "OH Hat",
+                    "Clap", "Timpani L", "Timpani H", "Claves",
+                    "Quinto", "Conga", "Tumba", "Tamb",
+                    "Cowbell", "Crash", "Triangle", "Guiro"
+                )
+                val grid = GridLayout(this).apply { columnCount = 4; rowCount = 4 }
+                for (i in 0 until 16) {
+                    val padBtn = Button(this).apply {
+                        text = padNames[i]
+                        textSize = 11f
+                        setTextColor(Color.WHITE)
+                        background = pillDrawable("#1E293B", "#EF4444", 12f)
+                        setOnClickListener {
+                            AudioEngine.nativePushTrackMidi(t.index, 0x90, 36 + i, 118)
+                        }
+                    }
+                    grid.addView(padBtn, GridLayout.LayoutParams().apply {
+                        width = 155
+                        height = 95
+                        setMargins(5, 5, 5, 5)
+                    })
+                }
+                instrumentPanel.addView(grid)
+                addSamplerAdsrCard(instrumentPanel, t)
+            }
+            DawEngineType.SAMPLER -> {
+                val card = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(16, 16, 16, 16)
+                    background = pillDrawable("#171E2B", t.catalogItem.badgeColor, 16f)
+                }
+                card.addView(TextView(this).apply {
+                    text = t.catalogItem.name
+                    setTextColor(Color.parseColor(t.catalogItem.badgeColor))
+                    textSize = 18f
+                })
+                card.addView(TextView(this).apply {
+                    text = "Category: ${t.catalogItem.category}  •  Loaded: ${t.sampleStatus}"
+                    setTextColor(Color.WHITE)
+                    textSize = 13f
+                    setPadding(0, 6, 0, 14)
+                })
+                if (t.catalogItem.category == "Choir") {
+                    card.addView(TextView(this).apply {
+                        text = "CHOIR VOICE BANK"
+                        setTextColor(Color.parseColor("#F59E0B"))
+                        textSize = 11f
+                        setPadding(0, 0, 0, 6)
+                    })
+                    val choirRow = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        setPadding(0, 0, 0, 12)
+                    }
+                    val voices = listOf(
+                        Triple("Mixed", "choir_mixed", 0.08f to 0.35f),
+                        Triple("Female", "choir_female", 0.06f to 0.30f),
+                        Triple("Male", "choir_male", 0.06f to 0.30f),
+                        Triple("Cathedral Swell", "choir_mixed", 0.28f to 0.55f)
+                    )
+                    for ((label, folder, envPair) in voices) {
+                        choirRow.addView(Button(this).apply {
+                            text = label
+                            textSize = 11f
+                            setTextColor(Color.WHITE)
+                            background = pillDrawable(
+                                if (t.catalogItem.assetFolder == folder && t.samplerAttack < 0.15f && label != "Cathedral Swell") "#0284C7"
+                                else "#1E293B",
+                                "#38BDF8",
+                                10f
+                            )
+                            setOnClickListener {
+                                t.samplerAttack = envPair.first
+                                t.samplerRelease = envPair.second
+                                AudioEngine.nativeSetSamplerAdsr(t.index, t.samplerAttack, t.samplerDecay, t.samplerSustain, t.samplerRelease)
+                                t.sampleStatus = "Loading $label..."
+                                rebuildTrackList()
+                                thread {
+                                    val res = SampleLoader.loadAssetInstrument(this@MainActivity, t.index, folder)
+                                    runOnUiThread {
+                                        t.sampleStatus = "$label (${res.message})"
+                                        rebuildTrackList()
+                                        rebuildInstrumentPanel()
+                                    }
+                                }
+                            }
+                        }, LinearLayout.LayoutParams(0, 74, 1f).apply { marginEnd = 6 })
+                    }
+                    card.addView(choirRow)
+                }
+                card.addView(Button(this).apply {
+                    text = "Load Custom SFZ / WAV Folder"
+                    setTextColor(Color.WHITE)
+                    background = pillDrawable("#0284C7", "#38BDF8", 12f)
+                    setOnClickListener { folderPicker.launch(null) }
+                })
+                instrumentPanel.addView(card)
+                addSamplerAdsrCard(instrumentPanel, t)
+            }
+        }
+    }
+
+    private fun rebuildFxPanel() {
+        fxPanel.removeAllViews()
+        val t = tracks.getOrNull(selectedTrackIdx) ?: return
+        val fxList = DawFx.values()
+
+        fxPanel.addView(TextView(this).apply {
+            text = "TRACK FX RACK (8 SLOTS) — ${t.name}"
+            setTextColor(Color.parseColor("#38BDF8"))
+            textSize = 14f
+            setPadding(0, 0, 0, 8)
+        })
+
+        for (slot in 0 until 8) {
+            val currentFx = t.fxSlots[slot]
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(10, 8, 10, 10)
+                background = pillDrawable("#171E2B", if (currentFx != DawFx.NONE) "#38BDF8" else "#283244", 12f)
+            }
+
+            val topRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            topRow.addView(TextView(this).apply {
+                text = "Slot ${slot + 1}: "
+                setTextColor(Color.parseColor("#F59E0B"))
+                textSize = 12f
+                setPadding(0, 10, 8, 0)
+            })
+
+            val spinner = Spinner(this).apply {
+                adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, fxList.map { it.displayName })
+                setSelection(currentFx.ordinal)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                    override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                        val chosen = fxList[pos]
+                        if (t.fxSlots[slot] != chosen) {
+                            t.fxSlots[slot] = chosen
+                            AudioEngine.nativeSetFxSlot(t.index, slot, chosen.id, chosen != DawFx.NONE)
+                            rebuildTrackList()
+                            rebuildFxPanel()
+                        }
+                    }
+                    override fun onNothingSelected(p: AdapterView<*>?) {}
+                }
+            }
+            topRow.addView(spinner)
+
+            if (currentFx != DawFx.NONE) {
+                topRow.addView(Button(this).apply {
+                    text = if (t.fxEnabled[slot]) "ON" else "OFF"
+                    textSize = 10f
+                    setTextColor(Color.WHITE)
+                    background = pillDrawable(if (t.fxEnabled[slot]) "#10B981" else "#475569", "#334155", 8f)
+                    setOnClickListener {
+                        t.fxEnabled[slot] = !t.fxEnabled[slot]
+                        AudioEngine.nativeSetFxSlot(t.index, slot, currentFx.id, t.fxEnabled[slot])
+                        rebuildFxPanel()
+                    }
+                }, LinearLayout.LayoutParams(86, 60))
+            }
+            card.addView(topRow)
+
+            if (currentFx != DawFx.NONE) {
+                val vis = FxVisualView(this).apply {
+                    fxType = currentFx
+                    params = t.fxParams[slot]
+                }
+                val knobRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                currentFx.paramNames.forEachIndexed { pid, pName ->
+                    knobRow.addView(RotaryKnobView(this).apply {
+                        label = pName.substringBefore(' ')
+                        value = t.fxParams[slot][pid]
+                        onValueChanged = { v ->
+                            t.fxParams[slot][pid] = v
+                            vis.invalidate()
+                            AudioEngine.nativeSetFxParam(t.index, slot, pid, v)
+                        }
+                    })
+                }
+                val body = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(0, 6, 0, 0)
+                }
+                body.addView(vis, LinearLayout.LayoutParams(0, 140, 0.38f).apply { marginEnd = 8 })
+                body.addView(knobRow, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.62f))
+                card.addView(body)
+            }
+
+            fxPanel.addView(card, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = 8 })
+        }
+    }
+
+    private fun pillDrawable(fillHex: String, strokeHex: String, radius: Float): GradientDrawable {
+        return GradientDrawable().apply {
+            setColor(Color.parseColor(fillHex))
+            setStroke(2, Color.parseColor(strokeHex))
+            cornerRadius = radius
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val ok = AudioEngine.nativeStart()
+        for (t in tracks) {
+            AudioEngine.nativeSetTrackActive(t.index, true)
+            AudioEngine.nativeSetTrackInstrument(t.index, t.catalogItem.engineType.id)
+            AudioEngine.nativeSetTrackVolume(t.index, t.volume)
+            AudioEngine.nativeSetSamplerAdsr(t.index, t.samplerAttack, t.samplerDecay, t.samplerSustain, t.samplerRelease)
+            if (t.catalogItem.engineType == DawEngineType.POLYSYNTH) {
+                SynthPresets.syncSynthToEngine(t)
+            }
+        }
+        audioStatus = if (ok) "Oboe ${AudioEngine.nativeGetSampleRate()}Hz" else "Audio failed"
+        midiInputManager.start()
+        uiHandler.post(playheadTicker)
+        uiHandler.postDelayed(autosaveTicker, 15000)
+        updateStatus()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        uiHandler.removeCallbacks(playheadTicker)
+        uiHandler.removeCallbacks(autosaveTicker)
+        triggerAutosave()
+        midiInputManager.stop()
+        AudioEngine.nativeStop()
+    }
+
+    override fun onDestroy() {
+        if (isFinishing) {
+            ProjectManager.clearCrashRecovery(this)
+        }
+        super.onDestroy()
+    }
+
+    private fun updateStatus() {
+        statusText.text = "$audioStatus | $midiStatus"
     }
 }

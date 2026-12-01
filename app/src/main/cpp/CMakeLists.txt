@@ -6,8 +6,7 @@ find_package(oboe REQUIRED CONFIG)
 add_library(
     androidpiano
     SHARED
-    InsLoader.cpp
-    PianoEngine.cpp
+    DoveEngine.cpp
     jni_bridge.cpp
 )
 
