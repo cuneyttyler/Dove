@@ -62,15 +62,19 @@ enum class DawFx(val id: Int, val displayName: String, val shortTag: String, val
 
 data class SynthState(
     var presetName: String = "Init SuperSaw",
+    var osc1Enabled: Boolean = true,
     var osc1Wave: Int = 4, // SuperSaw
     var osc1Level: Float = 0.85f,
     var osc1Coarse: Float = 0.5f,
     var osc1Detune: Float = 0.25f,
+    var osc2Enabled: Boolean = true,
     var osc2Wave: Int = 2, // Saw
     var osc2Level: Float = 0.6f,
     var osc2Coarse: Float = 0.5f,
     var osc2Detune: Float = 0.35f,
+    var subEnabled: Boolean = true,
     var subLevel: Float = 0.25f,
+    var noiseEnabled: Boolean = true,
     var noiseLevel: Float = 0.03f,
     var fmAmount: Float = 0.2f,
     var filterModel: Int = 1, // LP 24dB
@@ -106,6 +110,7 @@ data class SynthState(
     var arpOctaves: Int = 2,
     var arpGate: Float = 0.65f,
     val synthFxSlots: Array<DawFx> = Array(3) { DawFx.NONE },
+    val synthFxEnabled: BooleanArray = BooleanArray(3) { true },
     val synthFxParams: Array<FloatArray> = Array(3) { DawFx.defaultParamArray() }
 )
 

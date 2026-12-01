@@ -107,6 +107,12 @@ class ArrangementView @JvmOverloads constructor(
     private var touchDownX = 0f
     private var touchDownY = 0f
     private var touchMovedPastSlop = false
+    private var marqueeActive = false
+    private var marqueeDrawing = false
+    private var marqueeStartX = 0f
+    private var marqueeStartY = 0f
+    private var marqueeCurX = 0f
+    private var marqueeCurY = 0f
     private val clipHandlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
 
     private val bgPaint = Paint().apply { color = Color.parseColor("#0B0E14") }
@@ -131,6 +137,12 @@ class ArrangementView @JvmOverloads constructor(
         color = Color.parseColor("#0B0E14")
         textSize = 18f
         isFakeBoldText = true
+    }
+    private val marqueeFillPaint = Paint().apply { color = Color.argb(48, 56, 189, 248) }
+    private val marqueeBorderPaint = Paint().apply {
+        color = Color.parseColor("#38BDF8")
+        style = Paint.Style.STROKE
+        strokeWidth = 3f
     }
     private val clipRect = RectF()
 
@@ -165,7 +177,7 @@ class ArrangementView @JvmOverloads constructor(
             distanceX: Float,
             distanceY: Float
         ): Boolean {
-            if (isTwoFingerPanning || draggingRangeMarker != 0 || activeClipDragMode != ClipDragMode.NONE) return false
+            if (isTwoFingerPanning || marqueeActive || marqueeDrawing || headerTouchActive || draggingRangeMarker != 0 || activeClipDragMode != ClipDragMode.NONE) return false
             scrollX += distanceX
             scrollY += distanceY
             clampScroll()
@@ -263,6 +275,17 @@ class ArrangementView @JvmOverloads constructor(
 
         val stepW = barWidthPx / 16f
 
+        // Selected track background drawn BEFORE grid lines so grid lines remain visible across selected track
+        tracks.forEachIndexed { idx, _ ->
+            if (idx == selectedPos) {
+                val top = headerH + idx * rowHeightPx - scrollY
+                val bottom = top + rowHeightPx
+                if (bottom >= headerH && top <= h) {
+                    canvas.drawRect(0f, top.coerceAtLeast(headerH), w, bottom.coerceAtMost(h), rowSelPaint)
+                }
+            }
+        }
+
         // Dynamic unlimited grid lines across visible viewport
         val firstVisStep = ((scrollX / stepW).toInt() - gridStepSize).coerceAtLeast(0)
         val startGridStep = (firstVisStep / gridStepSize) * gridStepSize
@@ -279,9 +302,6 @@ class ArrangementView @JvmOverloads constructor(
             val bottom = top + rowHeightPx
             if (bottom < headerH || top > h) return@forEachIndexed
 
-            if (idx == selectedPos) {
-                canvas.drawRect(0f, top, w, bottom, rowSelPaint)
-            }
             canvas.drawLine(0f, bottom, w, bottom, subGridPaint)
 
             val baseColor = Color.parseColor(t.catalogItem.badgeColor)
@@ -358,6 +378,15 @@ class ArrangementView @JvmOverloads constructor(
             canvas.drawLine(px, 0f, px, h, playheadPaint)
             canvas.drawRect(px - 6f, 0f, px + 6f, 10f, playheadPaint)
         }
+
+        if (marqueeDrawing) {
+            val ml = minOf(marqueeStartX, marqueeCurX)
+            val mt = maxOf(headerH, minOf(marqueeStartY, marqueeCurY))
+            val mr = maxOf(marqueeStartX, marqueeCurX)
+            val mb = maxOf(headerH, maxOf(marqueeStartY, marqueeCurY))
+            canvas.drawRect(ml, mt, mr, mb, marqueeFillPaint)
+            canvas.drawRect(ml, mt, mr, mb, marqueeBorderPaint)
+        }
     }
 
     private fun beatSnappedStepAtX(x: Float): Int {
@@ -394,6 +423,8 @@ class ArrangementView @JvmOverloads constructor(
             draggingRangeMarker = 0
             headerTouchActive = false
             didDragRangeMarker = false
+            marqueeActive = false
+            marqueeDrawing = false
             activeClipDragMode = ClipDragMode.NONE
             candClipDragMode = ClipDragMode.NONE
             val midX = (event.getX(0) + event.getX(1)) * 0.5f
@@ -442,6 +473,8 @@ class ArrangementView @JvmOverloads constructor(
                 }
                 val hit = findClipHitWithEdge(event.x, event.y)
                 if (hit != null) {
+                    marqueeActive = false
+                    marqueeDrawing = false
                     val (clip, mode) = hit
                     // Only grab body-move if clip is already selected (or resize on edges anytime)
                     if (mode != ClipDragMode.MOVE || clip.id in selectedClipIds || clip.id == selectedClipId) {
@@ -451,6 +484,13 @@ class ArrangementView @JvmOverloads constructor(
                         clipDragDownY = event.y
                         clipDragDownStep = ((event.x + scrollX) / stepW).toInt().coerceAtLeast(0)
                     }
+                } else {
+                    marqueeActive = true
+                    marqueeDrawing = false
+                    marqueeStartX = event.x
+                    marqueeStartY = event.y
+                    marqueeCurX = event.x
+                    marqueeCurY = event.y
                 }
             }
             MotionEvent.ACTION_MOVE -> {
@@ -475,6 +515,42 @@ class ArrangementView @JvmOverloads constructor(
                         }
                     }
                     return true
+                }
+                if (marqueeActive) {
+                    val dist = kotlin.math.hypot(event.x - marqueeStartX, event.y - marqueeStartY)
+                    if (!marqueeDrawing && dist > 10f) {
+                        marqueeDrawing = true
+                        parent?.requestDisallowInterceptTouchEvent(true)
+                    }
+                    if (marqueeDrawing) {
+                        marqueeCurX = event.x
+                        marqueeCurY = event.y
+                        val ml = minOf(marqueeStartX, marqueeCurX)
+                        val mr = maxOf(marqueeStartX, marqueeCurX)
+                        val mt = maxOf(headerH, minOf(marqueeStartY, marqueeCurY))
+                        val mb = maxOf(headerH, maxOf(marqueeStartY, marqueeCurY))
+                        selectedClipIds.clear()
+                        var lastClipId: Long? = null
+                        var lastTrackPos = selectedPos
+                        tracks.forEachIndexed { idx, t ->
+                            val rowTop = headerH + idx * rowHeightPx - scrollY
+                            val rowBot = rowTop + rowHeightPx
+                            if (rowBot < mt || rowTop > mb) return@forEachIndexed
+                            for (cl in t.clips) {
+                                val clLeft = cl.startStep * stepW - scrollX + 2f
+                                val clRight = (cl.startStep + cl.lengthSteps) * stepW - scrollX - 2f
+                                if (clRight >= ml && clLeft <= mr) {
+                                    selectedClipIds.add(cl.id)
+                                    lastClipId = cl.id
+                                    lastTrackPos = idx
+                                }
+                            }
+                        }
+                        selectedClipId = lastClipId
+                        if (lastClipId != null) selectedPos = lastTrackPos
+                        invalidate()
+                        return true
+                    }
                 }
                 val cClip = candDragClip
                 if (cClip != null && candClipDragMode != ClipDragMode.NONE) {
@@ -545,6 +621,18 @@ class ArrangementView @JvmOverloads constructor(
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 isTwoFingerPanning = false
+                if (marqueeDrawing) {
+                    marqueeActive = false
+                    marqueeDrawing = false
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    val focusedClip = selectedClipId?.let { id ->
+                        tracks.getOrNull(selectedPos)?.clips?.firstOrNull { it.id == id }
+                    }
+                    onSelectionChanged?.invoke(selectedPos, focusedClip)
+                    invalidate()
+                    return true
+                }
+                marqueeActive = false
                 if (headerTouchActive) {
                     val wasDrag = didDragRangeMarker
                     val wasMarker = draggingRangeMarker

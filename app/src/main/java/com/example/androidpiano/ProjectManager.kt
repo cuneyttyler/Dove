@@ -199,9 +199,9 @@ object ProjectManager {
             val s = t.synth
             val sj = JSONObject()
             sj.put("presetName", s.presetName)
-            sj.put("o1w", s.osc1Wave); sj.put("o1l", s.osc1Level.toDouble()); sj.put("o1c", s.osc1Coarse.toDouble()); sj.put("o1d", s.osc1Detune.toDouble())
-            sj.put("o2w", s.osc2Wave); sj.put("o2l", s.osc2Level.toDouble()); sj.put("o2c", s.osc2Coarse.toDouble()); sj.put("o2d", s.osc2Detune.toDouble())
-            sj.put("sub", s.subLevel.toDouble()); sj.put("noise", s.noiseLevel.toDouble()); sj.put("fm", s.fmAmount.toDouble())
+            sj.put("o1En", s.osc1Enabled); sj.put("o1w", s.osc1Wave); sj.put("o1l", s.osc1Level.toDouble()); sj.put("o1c", s.osc1Coarse.toDouble()); sj.put("o1d", s.osc1Detune.toDouble())
+            sj.put("o2En", s.osc2Enabled); sj.put("o2w", s.osc2Wave); sj.put("o2l", s.osc2Level.toDouble()); sj.put("o2c", s.osc2Coarse.toDouble()); sj.put("o2d", s.osc2Detune.toDouble())
+            sj.put("subEn", s.subEnabled); sj.put("sub", s.subLevel.toDouble()); sj.put("noiseEn", s.noiseEnabled); sj.put("noise", s.noiseLevel.toDouble()); sj.put("fm", s.fmAmount.toDouble())
             sj.put("fmType", s.filterModel); sj.put("cut", s.cutoff.toDouble()); sj.put("res", s.resonance.toDouble()); sj.put("drv", s.filterDrive.toDouble())
             sj.put("vA", s.volAttack.toDouble()); sj.put("vD", s.volDecay.toDouble()); sj.put("vS", s.volSustain.toDouble()); sj.put("vR", s.volRelease.toDouble())
             sj.put("mA", s.modAttack.toDouble()); sj.put("mD", s.modDecay.toDouble()); sj.put("mS", s.modSustain.toDouble()); sj.put("mR", s.modRelease.toDouble())
@@ -217,6 +217,7 @@ object ProjectManager {
             for (sl in 0 until 3) {
                 val sf = JSONObject()
                 sf.put("id", s.synthFxSlots[sl].id)
+                sf.put("en", s.synthFxEnabled[sl])
                 val sp = JSONArray()
                 for (pv in s.synthFxParams[sl]) sp.put(pv.toDouble())
                 sf.put("p", sp)
@@ -416,15 +417,19 @@ object ProjectManager {
                 val synthState = tj.optJSONObject("synthState")?.let { sj ->
                     val st = SynthState(
                         presetName = sj.optString("presetName", tj.optString("presetName", "Init SuperSaw")),
+                        osc1Enabled = sj.optBoolean("o1En", true),
                         osc1Wave = sj.optInt("o1w", 4),
                         osc1Level = sj.optDouble("o1l", 0.85).toFloat(),
                         osc1Coarse = sj.optDouble("o1c", 0.5).toFloat(),
                         osc1Detune = sj.optDouble("o1d", 0.25).toFloat(),
+                        osc2Enabled = sj.optBoolean("o2En", true),
                         osc2Wave = sj.optInt("o2w", 2),
                         osc2Level = sj.optDouble("o2l", 0.6).toFloat(),
                         osc2Coarse = sj.optDouble("o2c", 0.5).toFloat(),
                         osc2Detune = sj.optDouble("o2d", 0.35).toFloat(),
+                        subEnabled = sj.optBoolean("subEn", true),
                         subLevel = sj.optDouble("sub", 0.25).toFloat(),
+                        noiseEnabled = sj.optBoolean("noiseEn", true),
                         noiseLevel = sj.optDouble("noise", 0.03).toFloat(),
                         fmAmount = sj.optDouble("fm", 0.2).toFloat(),
                         filterModel = sj.optInt("fmType", 1),
@@ -473,6 +478,7 @@ object ProjectManager {
                             val sf = sfxArr.getJSONObject(sl)
                             val fxId = sf.optInt("id", 0)
                             st.synthFxSlots[sl] = DawFx.values().firstOrNull { it.id == fxId } ?: DawFx.NONE
+                            st.synthFxEnabled[sl] = sf.optBoolean("en", true)
                             val sp = sf.optJSONArray("p")
                             if (sp != null) {
                                 for (k in 0 until minOf(8, sp.length())) st.synthFxParams[sl][k] = sp.getDouble(k).toFloat()

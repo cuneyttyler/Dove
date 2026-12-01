@@ -70,17 +70,21 @@ public:
     static constexpr int kMaxVoices = 16;
 
     // Oscillators
+    bool osc1Enabled = true;
     OscWave osc1Wave = OscWave::SuperSaw;
     float osc1Level = 0.85f;
     float osc1Coarse = 0.0f; // semitones -24..+24
     float osc1Detune = 0.15f;
 
+    bool osc2Enabled = true;
     OscWave osc2Wave = OscWave::Saw;
     float osc2Level = 0.6f;
     float osc2Coarse = 0.0f;
     float osc2Detune = 0.25f;
 
+    bool subEnabled = true;
     float subLevel = 0.25f;
+    bool noiseEnabled = true;
     float noiseLevel = 0.05f;
     float fmAmount = 0.2f;
     float pulseWidth = 0.5f;
@@ -185,6 +189,10 @@ public:
             case 37: lfo1SyncRateIdx = std::clamp(static_cast<int>(value), 0, 7); break;
             case 38: lfo2Sync = value >= 0.5f; break;
             case 39: lfo2SyncRateIdx = std::clamp(static_cast<int>(value), 0, 7); break;
+            case 64: osc1Enabled = value >= 0.5f; break;
+            case 65: osc2Enabled = value >= 0.5f; break;
+            case 66: subEnabled = value >= 0.5f; break;
+            case 67: noiseEnabled = value >= 0.5f; break;
             default: {
                 if (id >= 40 && id < 64) {
                     int slot = (id - 40) / 3;
@@ -306,15 +314,15 @@ public:
                 double inc2 = (f2 * (1.0 + det * 0.018)) / sr;
                 double incSub = (v.freq * 0.5 * pitchMult) / sr;
 
-                float s1 = renderWave(v.p1, v.p1b, osc1Wave, fm, pulseWidth);
-                float s2 = renderWave(v.p2, v.p1b, osc2Wave, fm, pulseWidth);
-                float sub = static_cast<float>(std::sin(2.0 * M_PI * v.pSub));
-                float nse = nextNoise(mRng);
+                float s1 = osc1Enabled ? renderWave(v.p1, v.p1b, osc1Wave, fm, pulseWidth) : 0.0f;
+                float s2 = osc2Enabled ? renderWave(v.p2, v.p1b, osc2Wave, fm, pulseWidth) : 0.0f;
+                float sub = subEnabled ? static_cast<float>(std::sin(2.0 * M_PI * v.pSub)) : 0.0f;
+                float nse = noiseEnabled ? nextNoise(mRng) : 0.0f;
 
-                float l1 = std::clamp(osc1Level + modOsc1, 0.0f, 1.2f);
-                float l2 = std::clamp(osc2Level + modOsc2, 0.0f, 1.2f);
-                float lSub = std::clamp(subLevel + modSub, 0.0f, 1.2f);
-                float lNse = std::clamp(noiseLevel + modNse, 0.0f, 1.0f);
+                float l1 = osc1Enabled ? std::clamp(osc1Level + modOsc1, 0.0f, 1.2f) : 0.0f;
+                float l2 = osc2Enabled ? std::clamp(osc2Level + modOsc2, 0.0f, 1.2f) : 0.0f;
+                float lSub = subEnabled ? std::clamp(subLevel + modSub, 0.0f, 1.2f) : 0.0f;
+                float lNse = noiseEnabled ? std::clamp(noiseLevel + modNse, 0.0f, 1.0f) : 0.0f;
                 float raw = s1 * l1 + s2 * l2 + sub * lSub + nse * lNse;
                 float effDrv = std::clamp(filterDrive + modDrv, 0.0f, 1.2f);
                 if (effDrv > 0.02f) {

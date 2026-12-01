@@ -173,8 +173,21 @@ object SynthVstBuilder {
             waveType = s.osc1Wave
             fmAmount = s.fmAmount
             strokeColor = Color.parseColor("#A78BFA")
+            alpha = if (s.osc1Enabled) 1f else 0.4f
         }
         val osc1Right = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        osc1Right.addView(Button(context).apply {
+            text = if (s.osc1Enabled) "Osc 1: ON" else "Osc 1: OFF"
+            textSize = 10f
+            setTextColor(Color.WHITE)
+            background = cardDrawable(if (s.osc1Enabled) "#6D28D9" else "#1E2334", if (s.osc1Enabled) "#A78BFA" else "#475569", 8f)
+            setOnClickListener {
+                beforeEditCb?.invoke()
+                s.osc1Enabled = !s.osc1Enabled
+                AudioEngine.nativeSetSynthParam(track.index, 64, if (s.osc1Enabled) 1f else 0f)
+                build(context, parent, track, openAutomationCb, beforeEditCb, onPresetApplied)
+            }
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, 56).apply { bottomMargin = 4 })
         addSpinner(context, osc1Right, "Wave 1", SynthPresets.waveNames, s.osc1Wave) {
             s.osc1Wave = it
             wf1.waveType = it
@@ -191,15 +204,43 @@ object SynthVstBuilder {
             s.osc1Detune = it; AudioEngine.nativeSetSynthParam(track.index, 3, it)
         })
         osc1Right.addView(osc1Knobs)
-        parent.addView(splitCard(context, "OSCILLATOR 1 (Long-tap knob to Modulate)", wf1, osc1Right, 150))
+        parent.addView(splitCard(context, "OSCILLATOR 1 (Long-tap knob to Modulate)", wf1, osc1Right, 185))
 
         // Oscillator 2 + Sub/FM
         val wf2 = WaveformView(context).apply {
             waveType = s.osc2Wave
             fmAmount = s.fmAmount
             strokeColor = Color.parseColor("#38BDF8")
+            alpha = if (s.osc2Enabled || s.subEnabled || s.noiseEnabled) 1f else 0.4f
         }
         val osc2Right = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        val osc2ToggleRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        fun addOscToggleBtn(label: String, enabled: Boolean, colorHex: String, onToggle: () -> Unit) {
+            osc2ToggleRow.addView(Button(context).apply {
+                text = if (enabled) "$label: ON" else "$label: OFF"
+                textSize = 10f
+                setTextColor(Color.WHITE)
+                background = cardDrawable(if (enabled) colorHex else "#1E2334", if (enabled) "#94A3B8" else "#475569", 8f)
+                setOnClickListener {
+                    beforeEditCb?.invoke()
+                    onToggle()
+                    build(context, parent, track, openAutomationCb, beforeEditCb, onPresetApplied)
+                }
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, 56).apply { marginEnd = 6; bottomMargin = 4 })
+        }
+        addOscToggleBtn("Osc 2", s.osc2Enabled, "#0284C7") {
+            s.osc2Enabled = !s.osc2Enabled
+            AudioEngine.nativeSetSynthParam(track.index, 65, if (s.osc2Enabled) 1f else 0f)
+        }
+        addOscToggleBtn("Sub", s.subEnabled, "#D97706") {
+            s.subEnabled = !s.subEnabled
+            AudioEngine.nativeSetSynthParam(track.index, 66, if (s.subEnabled) 1f else 0f)
+        }
+        addOscToggleBtn("Noise", s.noiseEnabled, "#D97706") {
+            s.noiseEnabled = !s.noiseEnabled
+            AudioEngine.nativeSetSynthParam(track.index, 67, if (s.noiseEnabled) 1f else 0f)
+        }
+        osc2Right.addView(osc2ToggleRow)
         addSpinner(context, osc2Right, "Wave 2", SynthPresets.waveNames, s.osc2Wave) {
             s.osc2Wave = it
             wf2.waveType = it
@@ -228,7 +269,7 @@ object SynthVstBuilder {
         })
         osc2Right.addView(osc2KnobsA)
         osc2Right.addView(osc2KnobsB)
-        parent.addView(splitCard(context, "OSCILLATOR 2 • SUB • FM", wf2, osc2Right, 260))
+        parent.addView(splitCard(context, "OSCILLATOR 2 • SUB • FM", wf2, osc2Right, 295))
     }
 
     private fun buildFilterAndEnv(context: Context, parent: LinearLayout, track: DawTrackState) {
@@ -464,20 +505,46 @@ object SynthVstBuilder {
         val fxList = DawFx.values()
         for (slot in 0 until 3) {
             val cur = s.synthFxSlots[slot]
-            val vis = FxVisualView(context).apply { fxType = cur; params = s.synthFxParams[slot] }
+            val fxOn = s.synthFxEnabled[slot]
+            val vis = FxVisualView(context).apply {
+                fxType = cur
+                params = s.synthFxParams[slot]
+                alpha = if (fxOn) 1f else 0.4f
+            }
             val right = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-            addSpinner(context, right, "FX ${slot + 1}", fxList.map { it.displayName }, cur.ordinal) { pos ->
+            val topFxRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            val spinWrap = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            addSpinner(context, spinWrap, "FX ${slot + 1}", fxList.map { it.displayName }, cur.ordinal) { pos ->
                 val chosen = fxList[pos]
                 if (s.synthFxSlots[slot] != chosen) {
                     beforeEditCb?.invoke()
                     s.synthFxSlots[slot] = chosen
-                    AudioEngine.nativeSetSynthFxSlot(track.index, slot, chosen.id, chosen != DawFx.NONE)
+                    AudioEngine.nativeSetSynthFxSlot(track.index, slot, chosen.id, chosen != DawFx.NONE && s.synthFxEnabled[slot])
                     for (p in 0 until 8) {
                         AudioEngine.nativeSetSynthFxParam(track.index, slot, p, s.synthFxParams[slot][p])
                     }
                     build(context, parent, track) {}
                 }
             }
+            topFxRow.addView(spinWrap)
+            if (cur != DawFx.NONE) {
+                topFxRow.addView(Button(context).apply {
+                    text = if (fxOn) "ON" else "OFF"
+                    textSize = 10f
+                    setTextColor(Color.WHITE)
+                    background = cardDrawable(if (fxOn) "#6D28D9" else "#475569", if (fxOn) "#A78BFA" else "#334155", 8f)
+                    setOnClickListener {
+                        beforeEditCb?.invoke()
+                        s.synthFxEnabled[slot] = !s.synthFxEnabled[slot]
+                        AudioEngine.nativeSetSynthFxSlot(track.index, slot, cur.id, s.synthFxEnabled[slot])
+                        build(context, parent, track) {}
+                    }
+                }, LinearLayout.LayoutParams(86, 56))
+            }
+            right.addView(topFxRow)
             val synced = cur.supportsSync && s.synthFxParams[slot][6] >= 0.75f
             if (cur.supportsSync) {
                 val syncRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }

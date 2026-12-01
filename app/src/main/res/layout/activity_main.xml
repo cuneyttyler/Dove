@@ -108,6 +108,19 @@
             android:text="+"
             android:textColor="#FFFFFF" />
 
+        <TextView
+            android:id="@+id/txtTransportTime"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:background="#0B0F17"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="4dp"
+            android:text="00:00.0"
+            android:textColor="#38BDF8"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
         <Button
             android:id="@+id/btnToggleKeys"
             android:layout_width="wrap_content"

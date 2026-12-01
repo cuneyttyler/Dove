@@ -200,6 +200,10 @@ object SynthPresets {
         AudioEngine.nativeSetSynthParam(t, 37, s.lfo1SyncRateIdx.toFloat())
         AudioEngine.nativeSetSynthParam(t, 38, if (s.lfo2Sync) 1f else 0f)
         AudioEngine.nativeSetSynthParam(t, 39, s.lfo2SyncRateIdx.toFloat())
+        AudioEngine.nativeSetSynthParam(t, 64, if (s.osc1Enabled) 1f else 0f)
+        AudioEngine.nativeSetSynthParam(t, 65, if (s.osc2Enabled) 1f else 0f)
+        AudioEngine.nativeSetSynthParam(t, 66, if (s.subEnabled) 1f else 0f)
+        AudioEngine.nativeSetSynthParam(t, 67, if (s.noiseEnabled) 1f else 0f)
         for (slot in 0 until 8) {
             AudioEngine.nativeSetSynthParam(t, 40 + slot * 3, s.modSources[slot].toFloat())
             AudioEngine.nativeSetSynthParam(t, 41 + slot * 3, s.modTargets[slot].toFloat())
@@ -207,7 +211,7 @@ object SynthPresets {
         }
         for (slot in 0 until 3) {
             val fx = s.synthFxSlots[slot]
-            AudioEngine.nativeSetSynthFxSlot(t, slot, fx.id, fx != DawFx.NONE)
+            AudioEngine.nativeSetSynthFxSlot(t, slot, fx.id, fx != DawFx.NONE && s.synthFxEnabled[slot])
             for (p in 0 until 8) {
                 AudioEngine.nativeSetSynthFxParam(t, slot, p, s.synthFxParams[slot][p])
             }

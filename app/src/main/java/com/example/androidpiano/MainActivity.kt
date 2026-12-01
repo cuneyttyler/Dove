@@ -40,6 +40,7 @@ import kotlin.math.roundToInt
 class MainActivity : AppCompatActivity() {
 
     private lateinit var statusText: TextView
+    private lateinit var txtTransportTime: TextView
     private lateinit var pianoKeyboard: PianoKeyboardView
     private lateinit var arrangementView: ArrangementView
     private lateinit var pianoRoll: PianoRollView
@@ -94,6 +95,15 @@ class MainActivity : AppCompatActivity() {
     private val activeRecNotes = mutableMapOf<Pair<Int, Int>, ActiveRecNote>()
     private var sustainPedalDown = false
     private var recUndoPushed = false
+    private var currentRecClipId: Long? = null
+
+    private fun updateTransportTime(beat: Float) {
+        if (!::txtTransportTime.isInitialized) return
+        val sec = (beat.coerceAtLeast(0f) * 60.0) / bpm.coerceAtLeast(40f)
+        val mins = (sec / 60.0).toInt()
+        val remSec = sec - mins * 60.0
+        txtTransportTime.text = String.format(Locale.US, "%02d:%04.1f", mins, remSec)
+    }
 
     private val uiHandler = Handler(Looper.getMainLooper())
     private val playheadTicker = object : Runnable {
@@ -103,6 +113,17 @@ class MainActivity : AppCompatActivity() {
                 if (isRecording) {
                     var changed = false
                     synchronized(activeRecNotes) {
+                        val recClip = currentRecClipId?.let { id ->
+                            tracks.getOrNull(selectedTrackIdx)?.clips?.firstOrNull { it.id == id }
+                        }
+                        if (recClip != null) {
+                            val playStep = (beat / 0.25f).toInt().coerceAtLeast(0)
+                            val neededSpan = (((playStep - recClip.startStep).coerceAtLeast(0) + 16) / 16) * 16
+                            if (neededSpan > recClip.lengthSteps) {
+                                recClip.lengthSteps = neededSpan
+                                changed = true
+                            }
+                        }
                         if (activeRecNotes.isNotEmpty()) {
                             for (rec in activeRecNotes.values) {
                                 val elapsed = ((beat - rec.startBeat) / 0.25).toInt().coerceAtLeast(1)
@@ -123,6 +144,7 @@ class MainActivity : AppCompatActivity() {
                 pianoRoll.followPlayhead = true
                 arrangementView.playheadBeat = beat
                 pianoRoll.playheadBeat = beat
+                updateTransportTime(beat)
             }
             uiHandler.postDelayed(this, 60)
         }
@@ -384,18 +406,18 @@ class MainActivity : AppCompatActivity() {
             val anchor = createMenuAnchor(touchX, touchY)
             val popup = PopupMenu(this, anchor)
             popup.menu.add(0, 1, 1, "Open in Piano Roll")
-            popup.menu.add(0, 5, 2, if (count > 1) "Quantize MIDI ($count parts)..." else "Quantize MIDI...")
+            popup.menu.add(0, 5, 2, if (count > 1) "Quantize MIDI ($count clips)..." else "Quantize MIDI...")
             if (canSplit) {
-                popup.menu.add(0, 9, 3, "Split Part Here")
+                popup.menu.add(0, 9, 3, "Split Clip Here")
             }
             if (mergeRuns.isNotEmpty()) {
                 val totalParts = mergeRuns.sumOf { it.second.size }
-                popup.menu.add(0, 8, 4, "Merge Adjacent Parts ($totalParts)")
+                popup.menu.add(0, 8, 4, "Merge Adjacent Clips ($totalParts)")
             }
-            popup.menu.add(0, 2, 5, if (count > 1) "Copy Selected ($count parts)" else "Copy Part")
-            popup.menu.add(0, 7, 6, if (count > 1) "Cut Selected ($count parts)" else "Cut Part")
-            popup.menu.add(0, 3, 7, if (count > 1) "Duplicate Selected ($count parts)" else "Duplicate Part")
-            popup.menu.add(0, 4, 8, if (count > 1) "Delete Selected ($count parts)" else "Delete Part")
+            popup.menu.add(0, 2, 5, if (count > 1) "Copy Selected ($count clips)" else "Copy Clip")
+            popup.menu.add(0, 7, 6, if (count > 1) "Cut Selected ($count clips)" else "Cut Clip")
+            popup.menu.add(0, 3, 7, if (count > 1) "Duplicate Selected ($count clips)" else "Duplicate Clip")
+            popup.menu.add(0, 4, 8, if (count > 1) "Delete Selected ($count clips)" else "Delete Clip")
             if (count > 1) popup.menu.add(0, 6, 9, "Clear Selection")
             popup.setOnDismissListener { (anchor.parent as? android.view.ViewGroup)?.removeView(anchor) }
             popup.setOnMenuItemClickListener { item ->
@@ -415,12 +437,12 @@ class MainActivity : AppCompatActivity() {
                     8 -> mergeAdjacentPartRuns(mergeRuns, t)
                     2 -> {
                         copyClipsToClipboard(targets, clip)
-                        Toast.makeText(this, "Copied $count part(s)", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this, "Copied $count clip(s)", Toast.LENGTH_SHORT).show()
                     }
                     7 -> {
                         copyClipsToClipboard(targets, clip)
                         deleteClipsFromTracks(targets, t)
-                        Toast.makeText(this, "Cut $count part(s)", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this, "Cut $count clip(s)", Toast.LENGTH_SHORT).show()
                     }
                     3 -> {
                         pushUndoSnapshot()
@@ -469,9 +491,9 @@ class MainActivity : AppCompatActivity() {
             val anchor = createMenuAnchor(touchX, touchY)
             val popup = PopupMenu(this, anchor)
             if (copiedClips.isNotEmpty()) {
-                popup.menu.add(0, 1, 1, if (copiedClips.size > 1) "Paste Parts (${copiedClips.size})" else "Paste Part")
+                popup.menu.add(0, 1, 1, if (copiedClips.size > 1) "Paste Clips (${copiedClips.size})" else "Paste Clip")
             } else if (copiedClip != null) {
-                popup.menu.add(0, 1, 1, "Paste Part")
+                popup.menu.add(0, 1, 1, "Paste Clip")
             }
             popup.menu.add(0, 2, 2, "Create New Clip")
             popup.menu.add(0, 3, 3, "Duplicate Track")
@@ -632,7 +654,7 @@ class MainActivity : AppCompatActivity() {
 
         showThemedDialog(
             AlertDialog.Builder(this)
-                .setTitle(if (targets.size > 1) "Quantize ${targets.size} MIDI Parts" else "Quantize MIDI Clip")
+                .setTitle(if (targets.size > 1) "Quantize ${targets.size} MIDI Clips" else "Quantize MIDI Clip")
                 .setView(box)
                 .setPositiveButton("Apply") { _, _ ->
                     pushUndoSnapshot()
@@ -684,7 +706,7 @@ class MainActivity : AppCompatActivity() {
                     arrangementView.tracks = tracks.toList()
                     pianoRoll.invalidate()
                     triggerAutosave()
-                    Toast.makeText(this, "Quantized $totalNotes notes across ${targets.size} part(s)", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Quantized $totalNotes notes across ${targets.size} clip(s)", Toast.LENGTH_SHORT).show()
                 }
                 .setNegativeButton("Cancel", null)
         )
@@ -996,9 +1018,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun copySynthState(src: SynthState, dst: SynthState) {
         dst.presetName = src.presetName
-        dst.osc1Wave = src.osc1Wave; dst.osc1Level = src.osc1Level; dst.osc1Coarse = src.osc1Coarse; dst.osc1Detune = src.osc1Detune
-        dst.osc2Wave = src.osc2Wave; dst.osc2Level = src.osc2Level; dst.osc2Coarse = src.osc2Coarse; dst.osc2Detune = src.osc2Detune
-        dst.subLevel = src.subLevel; dst.noiseLevel = src.noiseLevel; dst.fmAmount = src.fmAmount
+        dst.osc1Enabled = src.osc1Enabled; dst.osc1Wave = src.osc1Wave; dst.osc1Level = src.osc1Level; dst.osc1Coarse = src.osc1Coarse; dst.osc1Detune = src.osc1Detune
+        dst.osc2Enabled = src.osc2Enabled; dst.osc2Wave = src.osc2Wave; dst.osc2Level = src.osc2Level; dst.osc2Coarse = src.osc2Coarse; dst.osc2Detune = src.osc2Detune
+        dst.subEnabled = src.subEnabled; dst.subLevel = src.subLevel; dst.noiseEnabled = src.noiseEnabled; dst.noiseLevel = src.noiseLevel; dst.fmAmount = src.fmAmount
         dst.filterModel = src.filterModel; dst.cutoff = src.cutoff; dst.resonance = src.resonance; dst.filterDrive = src.filterDrive
         dst.volAttack = src.volAttack; dst.volDecay = src.volDecay; dst.volSustain = src.volSustain; dst.volRelease = src.volRelease
         dst.modAttack = src.modAttack; dst.modDecay = src.modDecay; dst.modSustain = src.modSustain; dst.modRelease = src.modRelease
@@ -1014,6 +1036,7 @@ class MainActivity : AppCompatActivity() {
         }
         for (sl in 0 until 3) {
             dst.synthFxSlots[sl] = src.synthFxSlots[sl]
+            dst.synthFxEnabled[sl] = src.synthFxEnabled[sl]
             for (p in 0 until 8) dst.synthFxParams[sl][p] = src.synthFxParams[sl][p]
         }
     }
@@ -1022,7 +1045,7 @@ class MainActivity : AppCompatActivity() {
         val proj = ProjectManager.parseProjectJson(jsonStr) ?: return
         isRestoringState = true
         try {
-            applyProjectInternal(proj, preserveExistingTracks = true, silent = true)
+            applyProjectInternal(proj, preserveExistingTracks = true, silent = true, preservePianoViewport = true)
         } finally {
             isRestoringState = false
         }
@@ -1034,7 +1057,7 @@ class MainActivity : AppCompatActivity() {
             undoStack.clear()
             redoStack.clear()
             hasExistingProject = fromSavedFile
-            applyProjectInternal(proj, preserveExistingTracks = false, silent = false)
+            applyProjectInternal(proj, preserveExistingTracks = false, silent = false, preservePianoViewport = false)
             updateUndoRedoUi()
         } finally {
             isRestoringState = false
@@ -1044,7 +1067,8 @@ class MainActivity : AppCompatActivity() {
     private fun applyProjectInternal(
         proj: ProjectManager.LoadedProject,
         preserveExistingTracks: Boolean,
-        silent: Boolean
+        silent: Boolean,
+        preservePianoViewport: Boolean = false
     ) {
         val existingByIdx = if (preserveExistingTracks) tracks.associateBy { it.index }.toMutableMap() else mutableMapOf()
         if (preserveExistingTracks) {
@@ -1156,7 +1180,8 @@ class MainActivity : AppCompatActivity() {
         pianoRoll.rangeEndStep = arrangementView.rangeEndStep
         AudioEngine.nativeSetLoop(true, arrangementView.rangeStartStep * 0.25, arrangementView.rangeEndStep * 0.25)
         selectedClipId = proj.selectedClipId
-        selectTrackByListPos(proj.selectedTrackIdx.coerceIn(0, (tracks.size - 1).coerceAtLeast(0)))
+        selectTrackByListPos(proj.selectedTrackIdx.coerceIn(0, (tracks.size - 1).coerceAtLeast(0)), preservePianoViewport)
+        updateTransportTime(arrangementView.playheadBeat)
         arrangementView.invalidate()
         pianoRoll.invalidate()
         if (!silent) Toast.makeText(this, "Loaded ${proj.name}", Toast.LENGTH_SHORT).show()
@@ -1229,33 +1254,35 @@ class MainActivity : AppCompatActivity() {
         ))
 
         addSection("Track View (Arrangement)", listOf(
-            "Tap a part: select or deselect it (tap multiple parts to multi-select).",
-            "Double-tap a part: open it in Piano Roll. Double-tap empty space: clear selection.",
-            "Long-tap a part: Open in Piano Roll, Quantize MIDI, Split Part Here, Merge Adjacent Parts, Copy, Cut, Duplicate, Delete, or Clear Selection.",
-            "Long-tap empty space: Create New Clip, Paste Parts, Duplicate Track, or Set Start/End.",
-            "Drag selected part body to move all selected parts; drag start/end handles to resize.",
+            "Tap a clip: select or deselect it (tap multiple clips or drag on empty space to draw a selection rectangle).",
+            "Double-tap a clip: open it in Piano Roll. Double-tap empty space: clear selection.",
+            "Long-tap a clip: Open in Piano Roll, Quantize MIDI, Split Clip Here, Merge Adjacent Clips, Copy, Cut, Duplicate, Delete, or Clear Selection.",
+            "Long-tap empty space: Create New Clip, Paste Clips, Duplicate Track, or Set Start/End.",
+            "Drag selected clip body to move all selected clips; drag start/end handles to resize.",
             "Two-finger drag pans; pinch or tap − / + buttons to zoom in and out.",
             "Use the Grid & Use Snap / No Snap selectors to toggle grid snapping."
         ))
 
         addSection("Piano Roll & Automation", listOf(
             "Tap empty grid: insert a note at the selected Grid size and preview it.",
+            "Drag on empty grid: draw a selection rectangle to select multiple notes.",
             "Tap an existing note: toggle selection (supports multi-selection); tap left piano keys to preview pitch.",
             "Double-tap a note: delete it. Double-tap empty grid: clear note selection.",
             "Long-tap grid or notes: Copy Selected, Cut Selected, Duplicate Selected, Paste Notes, Delete Selected, Select All in Clip, or Clear Selection.",
             "Drag selected note body to move all selected notes; drag left/right edges to resize start or length.",
-            "Pinch or tap − / + buttons to zoom horizontally; tap Notes / Auto to draw Parameter Automation."
+            "Two-finger drag pans; pinch or tap − / + buttons to zoom horizontally; tap Notes / Auto to draw Parameter Automation."
         ))
 
         addSection("Browser, Mixer, Synth VST & FX", listOf(
             "Tap + or drag an Instrument/FX from the left Browser onto tracks (or MASTER BUS for master FX).",
+            "Drag the ☰ icon at the top-left corner of a track card to reorder tracks.",
             "Drag knobs or track sliders to adjust values; long-tap a knob or slider (without moving) to assign Modulation or Automation.",
-            "PolySynth LFO 1/2 include an Amount knob plus Sync ON/OFF with 4 .. 1/32 rate divisions.",
+            "PolySynth Oscillators, LFO 1/2, and FX slots support individual ON/OFF toggles, plus Amount & 4 .. 1/32 sync rates.",
             "Echo, Chorus, Flanger, and Arpeggiator support Sync ON/OFF and 4 .. 1/32 tempo divisions."
         ))
 
         addSection("Transport, Undo & Projects", listOf(
-            "Undo (↶) / Redo (↷) steps backward or forward across track, part, note, synth, FX, and automation edits.",
+            "Undo (↶) / Redo (↷) steps backward or forward across track, clip, note, synth, FX, and automation edits.",
             "Tap Play + Rec to record live from the bottom keyboard or USB/Bluetooth MIDI (bars extend dynamically as you play).",
             "Save Project saves directly when editing an existing saved project; Save As... asks for a new project name.",
             "Open Project... opens Dove's saved projects folder directly with one-tap loading."
@@ -1462,10 +1489,32 @@ class MainActivity : AppCompatActivity() {
     private fun recordNoteOnToTrack(t: DawTrackState, note: Int) {
         val beat = AudioEngine.nativeGetPlayheadBeat().coerceAtLeast(0.0)
         val globalStep = (beat / 0.25).toInt().coerceAtLeast(0)
+        var createdOrChosenClipId: Long? = null
         synchronized(activeRecNotes) {
-            val targetClip = t.clips.firstOrNull { globalStep >= it.startStep && globalStep < it.startStep + it.lengthSteps }
-                ?: DawClip(System.nanoTime(), (globalStep / 16) * 16, 16).also { t.clips.add(it) }
-            val relStep = globalStep - targetClip.startStep
+            var targetClip = currentRecClipId?.let { id -> t.clips.firstOrNull { it.id == id } }
+            if (targetClip == null) {
+                targetClip = t.clips.firstOrNull { globalStep >= it.startStep && globalStep < it.startStep + it.lengthSteps }
+                    ?: DawClip(System.nanoTime(), (globalStep / 16) * 16, 16).also { t.clips.add(it) }
+                currentRecClipId = targetClip.id
+                createdOrChosenClipId = targetClip.id
+            }
+            if (globalStep < targetClip.startStep) {
+                val shift = targetClip.startStep - globalStep
+                val shiftedNotes = mutableSetOf<Pair<Int, Int>>()
+                val shiftedLens = mutableMapOf<Pair<Int, Int>, Int>()
+                for (k in targetClip.notes) {
+                    val nk = Pair(k.first + shift, k.second)
+                    shiftedNotes.add(nk)
+                    shiftedLens[nk] = targetClip.noteLengths[k] ?: 1
+                }
+                targetClip.notes.clear(); targetClip.notes.addAll(shiftedNotes)
+                targetClip.noteLengths.clear(); targetClip.noteLengths.putAll(shiftedLens)
+                targetClip.startStep = globalStep
+                targetClip.lengthSteps += shift
+            }
+            val relStep = (globalStep - targetClip.startStep).coerceAtLeast(0)
+            val neededLen = ((relStep + 1 + 15) / 16) * 16
+            if (neededLen > targetClip.lengthSteps) targetClip.lengthSteps = neededLen
             val key = Pair(relStep, note)
             targetClip.notes.add(key)
             targetClip.noteLengths[key] = 1
@@ -1475,6 +1524,10 @@ class MainActivity : AppCompatActivity() {
             if (!recUndoPushed) {
                 recUndoPushed = true
                 pushUndoSnapshot()
+            }
+            createdOrChosenClipId?.let { cid ->
+                selectedClipId = cid
+                arrangementView.setSingleClipSelection(cid)
             }
             pianoRoll.invalidate()
             arrangementView.tracks = tracks.toList()
@@ -1574,6 +1627,8 @@ class MainActivity : AppCompatActivity() {
         val btnRec = findViewById<ImageButton>(R.id.btnRecord)
         val btnClick = findViewById<Button>(R.id.btnMetronome)
         val txtBpm = findViewById<TextView>(R.id.txtBpm)
+        txtTransportTime = findViewById(R.id.txtTransportTime)
+        updateTransportTime(0f)
 
         btnMenu.setOnClickListener { anchor ->
             val popup = PopupMenu(this, anchor)
@@ -1630,6 +1685,8 @@ class MainActivity : AppCompatActivity() {
             AudioEngine.nativeSetPlayheadBeat(0.0)
             arrangementView.playheadBeat = 0f
             pianoRoll.playheadBeat = 0f
+            updateTransportTime(0f)
+            currentRecClipId = null
             btnPlay.setImageResource(R.drawable.ic_play)
             btnRec.setBackgroundColor(Color.parseColor("#1E293B"))
         }
@@ -1642,6 +1699,7 @@ class MainActivity : AppCompatActivity() {
             )
             if (isRecording) {
                 recUndoPushed = false
+                currentRecClipId = null
                 AudioEngine.nativeSetLoop(false, 0.0, 0.0)
                 if (!isPlaying) {
                     isPlaying = true
@@ -1652,6 +1710,7 @@ class MainActivity : AppCompatActivity() {
                 }
             } else {
                 finalizeAllActiveRecNotes()
+                currentRecClipId = null
                 AudioEngine.nativeSetLoop(
                     true,
                     arrangementView.rangeStartStep * 0.25,
@@ -1671,6 +1730,7 @@ class MainActivity : AppCompatActivity() {
             bpm = (bpm - 5f).coerceAtLeast(40f)
             AudioEngine.nativeSetBpm(bpm)
             txtBpm.text = "${bpm.toInt()} BPM"
+            updateTransportTime(arrangementView.playheadBeat)
         }
 
         findViewById<Button>(R.id.btnBpmUp).setOnClickListener {
@@ -1678,6 +1738,7 @@ class MainActivity : AppCompatActivity() {
             bpm = (bpm + 5f).coerceAtMost(240f)
             AudioEngine.nativeSetBpm(bpm)
             txtBpm.text = "${bpm.toInt()} BPM"
+            updateTransportTime(arrangementView.playheadBeat)
         }
 
         findViewById<Button>(R.id.btnToggleKeys).setOnClickListener {
@@ -1950,6 +2011,7 @@ class MainActivity : AppCompatActivity() {
         AudioEngine.nativeSetPlayheadBeat(clamped.toDouble())
         arrangementView.playheadBeat = clamped
         pianoRoll.playheadBeat = clamped
+        updateTransportTime(clamped)
     }
 
     private fun copyClipsToClipboard(targets: List<Pair<Int, DawClip>>, fallbackClip: DawClip) {
@@ -2069,7 +2131,7 @@ class MainActivity : AppCompatActivity() {
         arrangementView.selectedClipId = selectedClipId
         pianoRoll.bindTrack(primaryTrack, selectedClipId)
         triggerAutosave()
-        Toast.makeText(this, "Merged adjacent parts", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Merged adjacent clips", Toast.LENGTH_SHORT).show()
     }
 
     private fun splitClipAtStep(t: DawTrackState, clip: DawClip, splitStep: Int) {
@@ -2119,7 +2181,7 @@ class MainActivity : AppCompatActivity() {
         selectedClipId = rightClip.id
         pianoRoll.bindTrack(t, rightClip.id)
         triggerAutosave()
-        Toast.makeText(this, "Split part", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Split clip", Toast.LENGTH_SHORT).show()
     }
 
     private fun copyNotesToClipboard(selItems: List<Triple<DawClip, Pair<Int, Int>, Int>>) {
@@ -2480,11 +2542,6 @@ class MainActivity : AppCompatActivity() {
                 setPadding(12, 14, 12, 14)
                 background = normalCardBg()
                 setOnClickListener { selectTrackByListPos(listPos) }
-                setOnLongClickListener { v ->
-                    val clip = ClipData.newPlainText("TRACK_REORDER", "TRACK:$listPos")
-                    v.startDragAndDrop(clip, View.DragShadowBuilder(v), null, 0)
-                    true
-                }
                 setOnDragListener { v, event ->
                     when (event.action) {
                         DragEvent.ACTION_DRAG_STARTED -> true
@@ -2711,7 +2768,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun selectTrackByListPos(pos: Int) {
+    private fun selectTrackByListPos(pos: Int, preservePianoViewport: Boolean = false) {
         if (pos !in tracks.indices) return
         isMasterSelected = false
         selectedTrackIdx = pos
@@ -2719,7 +2776,7 @@ class MainActivity : AppCompatActivity() {
         if (selectedClipId == null || t.clips.none { it.id == selectedClipId }) {
             selectedClipId = t.clips.firstOrNull()?.id
         }
-        pianoRoll.bindTrack(t, selectedClipId)
+        pianoRoll.bindTrack(t, selectedClipId, preserveViewport = preservePianoViewport)
         refreshAutoParamSpinner(t)
         rebuildTrackList()
         if (instrumentScroll.visibility == View.VISIBLE) rebuildInstrumentPanel()
