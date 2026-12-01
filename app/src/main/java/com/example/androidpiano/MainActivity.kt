@@ -57,6 +57,7 @@ class MainActivity : AppCompatActivity() {
     private val masterFxParams = Array(8) { FloatArray(8) { 0.45f } }
     private var selectedClipId: Long? = null
     private var copiedClip: DawClip? = null
+    private var copiedClips: List<Triple<Int, Int, DawClip>> = emptyList() // (trackOffset, stepOffset, clipSnapshot)
     private var copiedNotes: List<Triple<Int, Int, Int>> = emptyList() // (offsetStep, midiNote, lenSteps)
     private var showingBrowserFx = false
     private var isPlaying = false
@@ -286,11 +287,27 @@ class MainActivity : AppCompatActivity() {
             AudioEngine.nativeSetLoop(true, s * 0.25, e * 0.25)
             triggerAutosave()
         }
+        arrangementView.onClipsModified = { touchedTrackIndices ->
+            for (tIdx in touchedTrackIndices) {
+                tracks.firstOrNull { it.index == tIdx }?.let { syncTrackToEngine(it) }
+            }
+            pianoRoll.invalidate()
+            triggerAutosave()
+        }
 
         // Single tap: update selection only (does NOT open Piano Roll)
         arrangementView.onSelectionChanged = { trackPos, clip ->
             selectedClipId = clip?.id
-            selectTrackByListPos(trackPos)
+            val t = tracks.getOrNull(trackPos)
+            if (t != null) {
+                isMasterSelected = false
+                selectedTrackIdx = trackPos
+                pianoRoll.bindTrack(t, clip?.id)
+                refreshAutoParamSpinner(t)
+                rebuildTrackList()
+                if (instrumentScroll.visibility == View.VISIBLE) rebuildInstrumentPanel()
+                if (fxScroll.visibility == View.VISIBLE) rebuildFxPanel()
+            }
         }
 
         // Double tap: open Piano Roll displaying whole track with selected clip highlighted
@@ -315,52 +332,101 @@ class MainActivity : AppCompatActivity() {
 
         arrangementView.onClipLongPressed = { trackPos, clip, touchX, touchY ->
             selectedClipId = clip.id
-            selectTrackByListPos(trackPos)
+            val tCur = tracks.getOrNull(trackPos)
+            if (tCur != null) {
+                isMasterSelected = false
+                selectedTrackIdx = trackPos
+                pianoRoll.bindTrack(tCur, clip.id)
+                rebuildTrackList()
+            }
+            val selectedItems = arrangementView.getSelectedClipItems()
+            val count = selectedItems.size.coerceAtLeast(1)
             val anchor = createMenuAnchor(touchX, touchY)
             val popup = PopupMenu(this, anchor)
             popup.menu.add(0, 1, 1, "Open in Piano Roll")
-            popup.menu.add(0, 5, 2, "Quantize MIDI...")
-            popup.menu.add(0, 2, 3, "Copy Clip")
-            popup.menu.add(0, 3, 4, "Duplicate Clip")
-            popup.menu.add(0, 4, 5, "Delete Clip")
+            popup.menu.add(0, 5, 2, if (count > 1) "Quantize MIDI ($count parts)..." else "Quantize MIDI...")
+            popup.menu.add(0, 2, 3, if (count > 1) "Copy Selected ($count parts)" else "Copy Part")
+            popup.menu.add(0, 3, 4, if (count > 1) "Duplicate Selected ($count parts)" else "Duplicate Part")
+            popup.menu.add(0, 4, 5, if (count > 1) "Delete Selected ($count parts)" else "Delete Part")
+            if (count > 1) popup.menu.add(0, 6, 6, "Clear Selection")
             popup.setOnDismissListener { (anchor.parent as? android.view.ViewGroup)?.removeView(anchor) }
             popup.setOnMenuItemClickListener { item ->
                 val t = tracks.getOrNull(trackPos) ?: return@setOnMenuItemClickListener true
+                val targets = if (selectedItems.isNotEmpty()) selectedItems else listOf(trackPos to clip)
                 when (item.itemId) {
                     1 -> {
                         pianoRoll.bindTrack(t, clip.id)
                         showWorkspaceTab(1)
                     }
-                    5 -> showQuantizeDialog(t, clip)
+                    5 -> {
+                        val targetsWithTracks = targets.mapNotNull { (pos, cl) ->
+                            tracks.getOrNull(pos)?.let { it to cl }
+                        }
+                        showQuantizeDialog(targetsWithTracks)
+                    }
                     2 -> {
+                        val minTrackPos = targets.minOf { it.first }
+                        val minStep = targets.minOf { it.second.startStep }
+                        copiedClips = targets.map { (pos, cl) ->
+                            Triple(
+                                pos - minTrackPos,
+                                cl.startStep - minStep,
+                                DawClip(0L, 0, cl.lengthSteps, cl.notes.toMutableSet(), cl.noteLengths.toMutableMap())
+                            )
+                        }
                         copiedClip = DawClip(0L, 0, clip.lengthSteps, clip.notes.toMutableSet(), clip.noteLengths.toMutableMap())
-                        Toast.makeText(this, "Clip copied", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this, "Copied $count part(s)", Toast.LENGTH_SHORT).show()
                     }
                     3 -> {
                         pushUndoSnapshot()
-                        val dup = DawClip(
-                            System.nanoTime(),
-                            clip.startStep + clip.lengthSteps,
-                            clip.lengthSteps,
-                            clip.notes.toMutableSet(),
-                            clip.noteLengths.toMutableMap()
-                        )
-                        t.clips.add(dup)
-                        selectedClipId = dup.id
-                        syncTrackToEngine(t)
+                        val minStep = targets.minOf { it.second.startStep }
+                        val maxEnd = targets.maxOf { it.second.startStep + it.second.lengthSteps }
+                        val span = (maxEnd - minStep).coerceAtLeast(16)
+                        val newIds = mutableListOf<Long>()
+                        val touched = mutableSetOf<DawTrackState>()
+                        for ((pos, cl) in targets) {
+                            val trk = tracks.getOrNull(pos) ?: continue
+                            val dup = DawClip(
+                                System.nanoTime(),
+                                cl.startStep + span,
+                                cl.lengthSteps,
+                                cl.notes.toMutableSet(),
+                                cl.noteLengths.toMutableMap()
+                            )
+                            trk.clips.add(dup)
+                            newIds.add(dup.id)
+                            touched.add(trk)
+                        }
+                        for (trk in touched) syncTrackToEngine(trk)
                         arrangementView.tracks = tracks.toList()
-                        arrangementView.selectedClipId = dup.id
+                        arrangementView.selectedClipIds.clear()
+                        arrangementView.selectedClipIds.addAll(newIds)
+                        selectedClipId = newIds.lastOrNull()
+                        arrangementView.selectedClipId = selectedClipId
+                        pianoRoll.invalidate()
                         triggerAutosave()
                     }
                     4 -> {
                         pushUndoSnapshot()
-                        t.clips.removeAll { it.id == clip.id }
+                        val delIds = targets.map { it.second.id }.toSet()
+                        val touched = mutableSetOf<DawTrackState>()
+                        for ((pos, _) in targets) {
+                            val trk = tracks.getOrNull(pos) ?: continue
+                            if (trk.clips.removeAll { it.id in delIds }) touched.add(trk)
+                        }
+                        for (trk in touched) syncTrackToEngine(trk)
+                        arrangementView.selectedClipIds.clear()
                         selectedClipId = t.clips.firstOrNull()?.id
-                        syncTrackToEngine(t)
                         arrangementView.tracks = tracks.toList()
                         arrangementView.selectedClipId = selectedClipId
                         pianoRoll.invalidate()
                         triggerAutosave()
+                    }
+                    6 -> {
+                        arrangementView.selectedClipIds.clear()
+                        selectedClipId = null
+                        arrangementView.selectedClipId = null
+                        arrangementView.invalidate()
                     }
                 }
                 true
@@ -372,8 +438,10 @@ class MainActivity : AppCompatActivity() {
             selectTrackByListPos(trackPos)
             val anchor = createMenuAnchor(touchX, touchY)
             val popup = PopupMenu(this, anchor)
-            if (copiedClip != null) {
-                popup.menu.add(0, 1, 1, "Paste Clip")
+            if (copiedClips.isNotEmpty()) {
+                popup.menu.add(0, 1, 1, if (copiedClips.size > 1) "Paste Parts (${copiedClips.size})" else "Paste Part")
+            } else if (copiedClip != null) {
+                popup.menu.add(0, 1, 1, "Paste Part")
             }
             popup.menu.add(0, 2, 2, "Create New Clip")
             popup.menu.add(0, 3, 3, "Duplicate Track")
@@ -385,15 +453,42 @@ class MainActivity : AppCompatActivity() {
                 val t = tracks.getOrNull(trackPos) ?: return@setOnMenuItemClickListener true
                 when (item.itemId) {
                     1 -> {
-                        copiedClip?.let { src ->
+                        if (copiedClips.isNotEmpty()) {
                             pushUndoSnapshot()
-                            val pasted = DawClip(System.nanoTime(), snappedStep, src.lengthSteps, src.notes.toMutableSet(), src.noteLengths.toMutableMap())
-                            t.clips.add(pasted)
-                            selectedClipId = pasted.id
-                            syncTrackToEngine(t)
+                            val newIds = mutableListOf<Long>()
+                            val touched = mutableSetOf<DawTrackState>()
+                            for ((trkOff, stepOff, src) in copiedClips) {
+                                val targetTrk = tracks.getOrNull((trackPos + trkOff).coerceIn(0, tracks.size - 1)) ?: continue
+                                val pasted = DawClip(
+                                    System.nanoTime(),
+                                    (snappedStep + stepOff).coerceAtLeast(0),
+                                    src.lengthSteps,
+                                    src.notes.toMutableSet(),
+                                    src.noteLengths.toMutableMap()
+                                )
+                                targetTrk.clips.add(pasted)
+                                newIds.add(pasted.id)
+                                touched.add(targetTrk)
+                            }
+                            for (trk in touched) syncTrackToEngine(trk)
                             arrangementView.tracks = tracks.toList()
-                            arrangementView.selectedClipId = pasted.id
+                            arrangementView.selectedClipIds.clear()
+                            arrangementView.selectedClipIds.addAll(newIds)
+                            selectedClipId = newIds.lastOrNull()
+                            arrangementView.selectedClipId = selectedClipId
+                            pianoRoll.invalidate()
                             triggerAutosave()
+                        } else {
+                            copiedClip?.let { src ->
+                                pushUndoSnapshot()
+                                val pasted = DawClip(System.nanoTime(), snappedStep, src.lengthSteps, src.notes.toMutableSet(), src.noteLengths.toMutableMap())
+                                t.clips.add(pasted)
+                                selectedClipId = pasted.id
+                                syncTrackToEngine(t)
+                                arrangementView.tracks = tracks.toList()
+                                arrangementView.setSingleClipSelection(pasted.id)
+                                triggerAutosave()
+                            }
                         }
                     }
                     2 -> {
@@ -458,7 +553,8 @@ class MainActivity : AppCompatActivity() {
         dlg.getButton(AlertDialog.BUTTON_NEUTRAL)?.setTextColor(Color.parseColor("#F59E0B"))
     }
 
-    private fun showQuantizeDialog(t: DawTrackState, clip: DawClip) {
+    private fun showQuantizeDialog(targets: List<Pair<DawTrackState, DawClip>>) {
+        if (targets.isEmpty()) return
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(40, 24, 40, 16)
@@ -505,7 +601,7 @@ class MainActivity : AppCompatActivity() {
 
         showThemedDialog(
             AlertDialog.Builder(this)
-                .setTitle("Quantize MIDI Clip")
+                .setTitle(if (targets.size > 1) "Quantize ${targets.size} MIDI Parts" else "Quantize MIDI Clip")
                 .setView(box)
                 .setPositiveButton("Apply") { _, _ ->
                     pushUndoSnapshot()
@@ -513,8 +609,6 @@ class MainActivity : AppCompatActivity() {
                     val qMode = modeSpin.selectedItemPosition // 0=Start Only, 1=End Only, 2=Start & End
                     val str = strVals[strSpin.selectedItemPosition]
                     val sw = swingVals[swingSpin.selectedItemPosition]
-                    val quantized = mutableSetOf<Pair<Int, Int>>()
-                    val qLens = mutableMapOf<Pair<Int, Int>, Int>()
 
                     fun snapVal(v: Int): Int {
                         val snapped = ((v + g / 2) / g) * g
@@ -523,35 +617,43 @@ class MainActivity : AppCompatActivity() {
                         return (v + ((target - v) * str).toInt()).coerceAtLeast(0)
                     }
 
-                    for ((step, note) in clip.notes) {
-                        val oldLen = (clip.noteLengths[Pair(step, note)] ?: 1).coerceAtLeast(1)
-                        val oldEnd = step + oldLen
-                        val newStart = if (qMode == 0 || qMode == 2) {
-                            snapVal(step).coerceIn(0, (clip.lengthSteps - 1).coerceAtLeast(0))
-                        } else step
+                    var totalNotes = 0
+                    val touchedTracks = mutableSetOf<DawTrackState>()
+                    for ((trk, clip) in targets) {
+                        val quantized = mutableSetOf<Pair<Int, Int>>()
+                        val qLens = mutableMapOf<Pair<Int, Int>, Int>()
+                        for ((step, note) in clip.notes) {
+                            val oldLen = (clip.noteLengths[Pair(step, note)] ?: 1).coerceAtLeast(1)
+                            val oldEnd = step + oldLen
+                            val newStart = if (qMode == 0 || qMode == 2) {
+                                snapVal(step).coerceIn(0, (clip.lengthSteps - 1).coerceAtLeast(0))
+                            } else step
 
-                        val newLen = if (qMode == 1 || qMode == 2) {
-                            val snappedEndRaw = snapVal(oldEnd)
-                            val targetEnd = if (snappedEndRaw <= newStart) (newStart + g) else snappedEndRaw
-                            (targetEnd - newStart).coerceAtLeast(1)
-                        } else oldLen
+                            val newLen = if (qMode == 1 || qMode == 2) {
+                                val snappedEndRaw = snapVal(oldEnd)
+                                val targetEnd = if (snappedEndRaw <= newStart) (newStart + g) else snappedEndRaw
+                                (targetEnd - newStart).coerceAtLeast(1)
+                            } else oldLen
 
-                        val neededLen = ((newStart + newLen + 15) / 16) * 16
-                        if (neededLen > clip.lengthSteps) clip.lengthSteps = neededLen
+                            val neededLen = ((newStart + newLen + 15) / 16) * 16
+                            if (neededLen > clip.lengthSteps) clip.lengthSteps = neededLen
 
-                        val newKey = Pair(newStart, note)
-                        quantized.add(newKey)
-                        qLens[newKey] = newLen
+                            val newKey = Pair(newStart, note)
+                            quantized.add(newKey)
+                            qLens[newKey] = newLen
+                        }
+                        clip.notes.clear()
+                        clip.notes.addAll(quantized)
+                        clip.noteLengths.clear()
+                        clip.noteLengths.putAll(qLens)
+                        totalNotes += clip.notes.size
+                        touchedTracks.add(trk)
                     }
-                    clip.notes.clear()
-                    clip.notes.addAll(quantized)
-                    clip.noteLengths.clear()
-                    clip.noteLengths.putAll(qLens)
-                    syncTrackToEngine(t)
+                    for (trk in touchedTracks) syncTrackToEngine(trk)
                     arrangementView.tracks = tracks.toList()
                     pianoRoll.invalidate()
                     triggerAutosave()
-                    Toast.makeText(this, "Quantized ${clip.notes.size} notes", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Quantized $totalNotes notes across ${targets.size} part(s)", Toast.LENGTH_SHORT).show()
                 }
                 .setNegativeButton("Cancel", null)
         )

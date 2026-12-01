@@ -22,6 +22,26 @@ class ArrangementView @JvmOverloads constructor(
         set(v) { field = v; invalidate() }
     var selectedClipId: Long? = null
         set(v) { field = v; invalidate() }
+    val selectedClipIds: MutableSet<Long> = mutableSetOf()
+
+    fun setSingleClipSelection(id: Long?) {
+        selectedClipIds.clear()
+        if (id != null) selectedClipIds.add(id)
+        selectedClipId = id
+        invalidate()
+    }
+
+    fun getSelectedClipItems(): List<Pair<Int, DawClip>> {
+        val out = mutableListOf<Pair<Int, DawClip>>()
+        tracks.forEachIndexed { pos, t ->
+            for (c in t.clips) {
+                if (c.id in selectedClipIds || (selectedClipIds.isEmpty() && c.id == selectedClipId)) {
+                    out.add(pos to c)
+                }
+            }
+        }
+        return out
+    }
     var playheadBeat: Float = 0f
         set(v) {
             field = v
@@ -47,6 +67,7 @@ class ArrangementView @JvmOverloads constructor(
     var onClipLongPressed: ((trackPos: Int, clip: DawClip, touchX: Float, touchY: Float) -> Unit)? = null
     var onEmptyLongPressed: ((trackPos: Int, snappedStep: Int, touchX: Float, touchY: Float) -> Unit)? = null
     var onRangeChanged: ((startStep: Int, endStep: Int) -> Unit)? = null
+    var onClipsModified: ((touchedTrackIndices: Set<Int>) -> Unit)? = null
     var onBeforeMutate: (() -> Unit)? = null
 
     private val headerH = 44f
@@ -59,6 +80,25 @@ class ArrangementView @JvmOverloads constructor(
     private var prevTwoFingerY = 0f
     private var isTwoFingerPanning = false
     private var draggingRangeMarker = 0 // 0=none, 1=start, 2=end
+
+    private enum class ClipDragMode { NONE, MOVE, RESIZE_START, RESIZE_END }
+    private data class ClipDragSnapshot(
+        val trackPos: Int,
+        val track: DawTrackState,
+        val clip: DawClip,
+        val origStart: Int,
+        val origLen: Int,
+        val origNotes: Set<Pair<Int, Int>>,
+        val origNoteLengths: Map<Pair<Int, Int>, Int>
+    )
+    private var candClipDragMode = ClipDragMode.NONE
+    private var activeClipDragMode = ClipDragMode.NONE
+    private var candDragClip: DawClip? = null
+    private var clipDragDownX = 0f
+    private var clipDragDownY = 0f
+    private var clipDragDownStep = 0
+    private var clipDragSnapshots: List<ClipDragSnapshot> = emptyList()
+    private val clipHandlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
 
     private val bgPaint = Paint().apply { color = Color.parseColor("#0B0E14") }
     private val headerPaint = Paint().apply { color = Color.parseColor("#131822") }
@@ -116,7 +156,7 @@ class ArrangementView @JvmOverloads constructor(
             distanceX: Float,
             distanceY: Float
         ): Boolean {
-            if (isTwoFingerPanning || draggingRangeMarker != 0) return false
+            if (isTwoFingerPanning || draggingRangeMarker != 0 || activeClipDragMode != ClipDragMode.NONE) return false
             scrollX += distanceX
             scrollY += distanceY
             clampScroll()
@@ -131,8 +171,22 @@ class ArrangementView @JvmOverloads constructor(
             val step = stepAtX(e.x)
             val clip = findClipAt(trackPos, step)
             selectedPos = trackPos
-            selectedClipId = clip?.id
-            onSelectionChanged?.invoke(trackPos, clip)
+            if (clip != null) {
+                if (clip.id in selectedClipIds) {
+                    selectedClipIds.remove(clip.id)
+                    selectedClipId = selectedClipIds.lastOrNull()
+                } else {
+                    selectedClipIds.add(clip.id)
+                    selectedClipId = clip.id
+                }
+            } else {
+                selectedClipIds.clear()
+                selectedClipId = null
+            }
+            val focusedClip = selectedClipId?.let { id ->
+                tracks.getOrNull(trackPos)?.clips?.firstOrNull { it.id == id }
+            }
+            onSelectionChanged?.invoke(trackPos, focusedClip)
             invalidate()
             return true
         }
@@ -145,6 +199,7 @@ class ArrangementView @JvmOverloads constructor(
             val existing = findClipAt(trackPos, step)
             if (existing != null) {
                 selectedPos = trackPos
+                selectedClipIds.add(existing.id)
                 selectedClipId = existing.id
                 onClipOpenRequested?.invoke(trackPos, existing)
             } else {
@@ -152,6 +207,8 @@ class ArrangementView @JvmOverloads constructor(
                 val created = onCreateClipRequested?.invoke(trackPos, snapped, gridStepSize)
                 if (created != null) {
                     selectedPos = trackPos
+                    selectedClipIds.clear()
+                    selectedClipIds.add(created.id)
                     selectedClipId = created.id
                     onClipOpenRequested?.invoke(trackPos, created)
                 }
@@ -161,17 +218,17 @@ class ArrangementView @JvmOverloads constructor(
         }
 
         override fun onLongPress(e: MotionEvent) {
-            if (isTwoFingerPanning || e.y < headerH) return
+            if (isTwoFingerPanning || activeClipDragMode != ClipDragMode.NONE || e.y < headerH) return
             val trackPos = trackAtY(e.y)
             if (trackPos !in tracks.indices) return
             val step = stepAtX(e.x)
             val existing = findClipAt(trackPos, step)
             selectedPos = trackPos
             if (existing != null) {
+                selectedClipIds.add(existing.id)
                 selectedClipId = existing.id
                 onClipLongPressed?.invoke(trackPos, existing, e.x, e.y)
             } else {
-                selectedClipId = null
                 val snapped = (step / gridStepSize) * gridStepSize
                 onEmptyLongPressed?.invoke(trackPos, snapped, e.x, e.y)
             }
@@ -222,11 +279,14 @@ class ArrangementView @JvmOverloads constructor(
                 if (right < 0f || left > w) continue
 
                 clipRect.set(left, top + 6f, right, bottom - 6f)
-                val isSelClip = clip.id == selectedClipId
+                val isSelClip = clip.id in selectedClipIds || clip.id == selectedClipId
                 clipPaint.color = Color.argb(if (isSelClip) 215 else 135, Color.red(baseColor), Color.green(baseColor), Color.blue(baseColor))
                 canvas.drawRoundRect(clipRect, 10f, 10f, clipPaint)
                 if (isSelClip) {
+                    clipBorderPaint.color = if (clip.id == selectedClipId) Color.WHITE else Color.parseColor("#F59E0B")
                     canvas.drawRoundRect(clipRect, 10f, 10f, clipBorderPaint)
+                    canvas.drawRoundRect(clipRect.left + 3f, clipRect.top + 10f, clipRect.left + 9f, clipRect.bottom - 10f, 3f, 3f, clipHandlePaint)
+                    canvas.drawRoundRect(clipRect.right - 9f, clipRect.top + 10f, clipRect.right - 3f, clipRect.bottom - 10f, 3f, 3f, clipHandlePaint)
                 }
 
                 for ((relStep, note) in clip.notes) {
@@ -286,11 +346,34 @@ class ArrangementView @JvmOverloads constructor(
         return snapped.coerceAtLeast(0)
     }
 
+    private fun findClipHitWithEdge(x: Float, y: Float): Pair<DawClip, ClipDragMode>? {
+        if (y < headerH) return null
+        val trackPos = trackAtY(y)
+        val t = tracks.getOrNull(trackPos) ?: return null
+        val stepW = barWidthPx / 16f
+        for (clip in t.clips) {
+            val left = clip.startStep * stepW - scrollX + 2f
+            val right = (clip.startStep + clip.lengthSteps) * stepW - scrollX - 2f
+            val edgeW = minOf((right - left) * 0.22f, 22f).coerceAtLeast(8f)
+            if (x in (left - 12f)..(right + 12f)) {
+                val mode = when {
+                    x <= left + edgeW -> ClipDragMode.RESIZE_START
+                    x >= right - edgeW -> ClipDragMode.RESIZE_END
+                    else -> ClipDragMode.MOVE
+                }
+                return Pair(clip, mode)
+            }
+        }
+        return null
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         scaleDetector.onTouchEvent(event)
 
         if (event.pointerCount >= 2) {
             draggingRangeMarker = 0
+            activeClipDragMode = ClipDragMode.NONE
+            candClipDragMode = ClipDragMode.NONE
             val midX = (event.getX(0) + event.getX(1)) * 0.5f
             val midY = (event.getY(0) + event.getY(1)) * 0.5f
             if (!isTwoFingerPanning) {
@@ -311,6 +394,9 @@ class ArrangementView @JvmOverloads constructor(
         val stepW = barWidthPx / 16f
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                activeClipDragMode = ClipDragMode.NONE
+                candClipDragMode = ClipDragMode.NONE
+                candDragClip = null
                 if (event.y <= headerH + 14f) {
                     val sX = rangeStartStep * stepW - scrollX
                     val eX = rangeEndStep * stepW - scrollX
@@ -328,6 +414,18 @@ class ArrangementView @JvmOverloads constructor(
                     invalidate()
                     return true
                 }
+                val hit = findClipHitWithEdge(event.x, event.y)
+                if (hit != null) {
+                    val (clip, mode) = hit
+                    // Only grab body-move if clip is already selected (or resize on edges anytime)
+                    if (mode != ClipDragMode.MOVE || clip.id in selectedClipIds || clip.id == selectedClipId) {
+                        candDragClip = clip
+                        candClipDragMode = mode
+                        clipDragDownX = event.x
+                        clipDragDownY = event.y
+                        clipDragDownStep = ((event.x + scrollX) / stepW).toInt().coerceAtLeast(0)
+                    }
+                }
             }
             MotionEvent.ACTION_MOVE -> {
                 if (draggingRangeMarker != 0) {
@@ -340,6 +438,72 @@ class ArrangementView @JvmOverloads constructor(
                     invalidate()
                     return true
                 }
+                val cClip = candDragClip
+                if (cClip != null && candClipDragMode != ClipDragMode.NONE) {
+                    val dist = kotlin.math.hypot(event.x - clipDragDownX, event.y - clipDragDownY)
+                    if (activeClipDragMode == ClipDragMode.NONE && dist > 12f) {
+                        activeClipDragMode = candClipDragMode
+                        onBeforeMutate?.invoke()
+                        selectedClipIds.add(cClip.id)
+                        selectedClipId = cClip.id
+                        clipDragSnapshots = getSelectedClipItems().map { (pos, cl) ->
+                            ClipDragSnapshot(
+                                trackPos = pos,
+                                track = tracks[pos],
+                                clip = cl,
+                                origStart = cl.startStep,
+                                origLen = cl.lengthSteps,
+                                origNotes = cl.notes.toSet(),
+                                origNoteLengths = cl.noteLengths.toMap()
+                            )
+                        }
+                        parent?.requestDisallowInterceptTouchEvent(true)
+                    }
+                    if (activeClipDragMode != ClipDragMode.NONE) {
+                        val curStep = ((event.x + scrollX) / stepW).toInt()
+                        val snapUnit = gridStepSize.coerceAtMost(4)
+                        val deltaSteps = Math.round((curStep - clipDragDownStep).toFloat() / snapUnit) * snapUnit
+                        when (activeClipDragMode) {
+                            ClipDragMode.MOVE -> {
+                                var clampedDelta = deltaSteps
+                                for (s in clipDragSnapshots) {
+                                    if (s.origStart + clampedDelta < 0) clampedDelta = -s.origStart
+                                }
+                                for (s in clipDragSnapshots) {
+                                    s.clip.startStep = s.origStart + clampedDelta
+                                }
+                            }
+                            ClipDragMode.RESIZE_END -> {
+                                for (s in clipDragSnapshots) {
+                                    s.clip.lengthSteps = (s.origLen + deltaSteps).coerceAtLeast(4)
+                                }
+                            }
+                            ClipDragMode.RESIZE_START -> {
+                                for (s in clipDragSnapshots) {
+                                    val origEnd = s.origStart + s.origLen
+                                    val newStart = (s.origStart + deltaSteps).coerceIn(0, origEnd - 4)
+                                    val newLen = origEnd - newStart
+                                    val shiftRel = s.origStart - newStart
+                                    s.clip.startStep = newStart
+                                    s.clip.lengthSteps = newLen
+                                    s.clip.notes.clear()
+                                    s.clip.noteLengths.clear()
+                                    for (k in s.origNotes) {
+                                        val nr = k.first + shiftRel
+                                        if (nr in 0 until newLen) {
+                                            val nk = Pair(nr, k.second)
+                                            s.clip.notes.add(nk)
+                                            s.clip.noteLengths[nk] = s.origNoteLengths[k] ?: 1
+                                        }
+                                    }
+                                }
+                            }
+                            ClipDragMode.NONE -> {}
+                        }
+                        invalidate()
+                        return true
+                    }
+                }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 isTwoFingerPanning = false
@@ -349,6 +513,19 @@ class ArrangementView @JvmOverloads constructor(
                     onRangeChanged?.invoke(rangeStartStep, rangeEndStep)
                     return true
                 }
+                if (activeClipDragMode != ClipDragMode.NONE) {
+                    val touchedTracks = clipDragSnapshots.map { it.track.index }.toSet()
+                    activeClipDragMode = ClipDragMode.NONE
+                    candClipDragMode = ClipDragMode.NONE
+                    candDragClip = null
+                    clipDragSnapshots = emptyList()
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    onClipsModified?.invoke(touchedTracks)
+                    invalidate()
+                    return true
+                }
+                candClipDragMode = ClipDragMode.NONE
+                candDragClip = null
             }
         }
 

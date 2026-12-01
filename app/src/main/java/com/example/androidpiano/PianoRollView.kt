@@ -112,7 +112,7 @@ class PianoRollView @JvmOverloads constructor(
     private val previewHandler = Handler(Looper.getMainLooper())
     private val previewOffRunnables = mutableMapOf<Pair<Int, Int>, Runnable>()
 
-    private enum class DragMode { NONE, MOVE, RESIZE }
+    private enum class DragMode { NONE, MOVE, RESIZE_START, RESIZE_END }
     private data class DragNoteSnapshot(
         val clip: DawClip,
         val origKey: Pair<Int, Int>,
@@ -303,7 +303,8 @@ class PianoRollView @JvmOverloads constructor(
                             val isSelNote = Pair(clip.id, Pair(relStep, note)) in selectedNotes
                             if (isSelNote) {
                                 canvas.drawRoundRect(drawLeft, top, right, bottom, 4f, 4f, noteSelBorderPaint)
-                                canvas.drawRoundRect((right - 7f).coerceAtLeast(drawLeft), top + 4f, right - 1f, bottom - 4f, 2f, 2f, resizeHandlePaint)
+                                canvas.drawRoundRect(drawLeft + 1f, top + 4f, (drawLeft + 6f).coerceAtMost(right), bottom - 4f, 2f, 2f, resizeHandlePaint)
+                                canvas.drawRoundRect((right - 6f).coerceAtLeast(drawLeft), top + 4f, right - 1f, bottom - 4f, 2f, 2f, resizeHandlePaint)
                             }
                             if (isSel && cellW >= 18f && drawLeft + 24f <= right) {
                                 canvas.drawText(noteName(note), (drawLeft + right) / 2f, top + cellH * 0.62f, noteTextPaint)
@@ -358,7 +359,7 @@ class PianoRollView @JvmOverloads constructor(
         }
     }
 
-    private fun findNoteHitWithEdge(x: Float, y: Float): Triple<DawClip, Pair<Int, Int>, Boolean>? {
+    private fun findNoteHitWithEdge(x: Float, y: Float): Triple<DawClip, Pair<Int, Int>, DragMode>? {
         val t = track ?: return null
         ensureScrollYInitialized()
         val cellH = rowHeightPx()
@@ -367,17 +368,34 @@ class PianoRollView @JvmOverloads constructor(
         val gridLeft = keyRulerWidth
         if (x < gridLeft) return null
         val cellW = cellWidthPx()
+
+        // First pass: exact interior hit so adjacent notes never get shadowed by overhang
         for (clip in t.clips) {
             for ((ns, nn) in clip.notes) {
                 if (nn != note) continue
                 val len = (clip.noteLengths[Pair(ns, nn)] ?: 1).coerceAtLeast(1)
                 val left = gridLeft + (clip.startStep + ns) * cellW - scrollX
                 val right = left + len * cellW
-                val edgeStart = (right - minOf(cellW * 0.35f, 12f)).coerceAtLeast(left + 4f)
-                if (x in (left - 3f)..(right + 20f)) {
-                    val isRightEdge = x >= edgeStart
-                    return Triple(clip, Pair(ns, nn), isRightEdge)
+                if (x in left..right) {
+                    val edgeW = minOf((right - left) * 0.25f, 12f).coerceAtLeast(4f)
+                    val mode = when {
+                        x <= left + edgeW -> DragMode.RESIZE_START
+                        x >= right - edgeW -> DragMode.RESIZE_END
+                        else -> DragMode.MOVE
+                    }
+                    return Triple(clip, Pair(ns, nn), mode)
                 }
+            }
+        }
+        // Second pass: small side handle overhang outside note bounds
+        for (clip in t.clips) {
+            for ((ns, nn) in clip.notes) {
+                if (nn != note) continue
+                val len = (clip.noteLengths[Pair(ns, nn)] ?: 1).coerceAtLeast(1)
+                val left = gridLeft + (clip.startStep + ns) * cellW - scrollX
+                val right = left + len * cellW
+                if (x in (left - 16f)..left) return Triple(clip, Pair(ns, nn), DragMode.RESIZE_START)
+                if (x in right..(right + 16f)) return Triple(clip, Pair(ns, nn), DragMode.RESIZE_END)
             }
         }
         return null
@@ -396,14 +414,19 @@ class PianoRollView @JvmOverloads constructor(
             return
         }
 
-        // Single tap on an existing note adds/selects it (multi-select) without removing
+        // Single tap on an existing note toggles its selection (selects unselected, deselects selected)
         val hit = findNoteHitWithEdge(x, y)
         if (hit != null) {
             val (clip, key, _) = hit
-            selectedClipId = clip.id
-            selectedNotes.add(Pair(clip.id, key))
-            onClipSelectionChanged?.invoke(clip)
-            previewNote(t.index, key.second)
+            val noteId = Pair(clip.id, key)
+            if (noteId in selectedNotes) {
+                selectedNotes.remove(noteId)
+            } else {
+                selectedClipId = clip.id
+                selectedNotes.add(noteId)
+                onClipSelectionChanged?.invoke(clip)
+                previewNote(t.index, key.second)
+            }
             invalidate()
             return
         }
@@ -511,10 +534,10 @@ class PianoRollView @JvmOverloads constructor(
                     candidateKey = null
                     val hit = findNoteHitWithEdge(event.x, event.y)
                     if (hit != null) {
-                        val (clip, key, isRightEdge) = hit
+                        val (clip, key, hitMode) = hit
                         candidateClip = clip
                         candidateKey = key
-                        candidateDragMode = if (isRightEdge) DragMode.RESIZE else DragMode.MOVE
+                        candidateDragMode = hitMode
                         dragDownX = event.x
                         dragDownY = event.y
                         dragDownStep = (((event.x - gridLeft) + scrollX) / cellW).toInt().coerceAtLeast(0)
@@ -539,7 +562,7 @@ class PianoRollView @JvmOverloads constructor(
                             currentActiveKeys = items.map { it.first to it.second }.toMutableList()
                             parent?.requestDisallowInterceptTouchEvent(true)
                         }
-                        if (activeDragMode == DragMode.RESIZE) {
+                        if (activeDragMode == DragMode.RESIZE_END) {
                             val stepAtFinger = (((event.x - gridLeft) + scrollX) / cellW).toInt()
                             val deltaSteps = stepAtFinger - dragDownStep
                             val snappedDelta = Math.round(deltaSteps.toFloat() / gridSteps) * gridSteps
@@ -549,6 +572,30 @@ class PianoRollView @JvmOverloads constructor(
                                 val neededLen = ((snap.origKey.first + newLen + 15) / 16) * 16
                                 if (neededLen > snap.clip.lengthSteps) snap.clip.lengthSteps = neededLen
                             }
+                            invalidate()
+                            return true
+                        } else if (activeDragMode == DragMode.RESIZE_START) {
+                            val stepAtFinger = (((event.x - gridLeft) + scrollX) / cellW).toInt()
+                            val deltaSteps = stepAtFinger - dragDownStep
+                            val snappedDelta = Math.round(deltaSteps.toFloat() / gridSteps) * gridSteps
+
+                            for ((clip, curKey) in currentActiveKeys) {
+                                clip.notes.remove(curKey)
+                                clip.noteLengths.remove(curKey)
+                            }
+                            val nextActive = mutableListOf<Pair<DawClip, Pair<Int, Int>>>()
+                            selectedNotes.clear()
+                            for (snap in dragSnapshots) {
+                                val origEnd = snap.origKey.first + snap.origLen
+                                val newRel = (snap.origKey.first + snappedDelta).coerceIn(0, origEnd - 1)
+                                val newLen = (origEnd - newRel).coerceAtLeast(1)
+                                val nk = Pair(newRel, snap.origKey.second)
+                                snap.clip.notes.add(nk)
+                                snap.clip.noteLengths[nk] = newLen
+                                nextActive.add(snap.clip to nk)
+                                selectedNotes.add(Pair(snap.clip.id, nk))
+                            }
+                            currentActiveKeys = nextActive
                             invalidate()
                             return true
                         } else if (activeDragMode == DragMode.MOVE) {
