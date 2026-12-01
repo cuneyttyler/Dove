@@ -21,6 +21,7 @@ object SynthVstBuilder {
     private var selectedCategory = "Pad"
     private var openAutomationCb: ((Int) -> Unit)? = null
     private var beforeEditCb: (() -> Unit)? = null
+    private var afterEditCb: (() -> Unit)? = null
 
     fun build(
         context: Context,
@@ -28,10 +29,12 @@ object SynthVstBuilder {
         track: DawTrackState,
         onOpenAutomation: ((Int) -> Unit)? = null,
         onBeforeEdit: (() -> Unit)? = null,
+        onAfterEdit: (() -> Unit)? = null,
         onPresetApplied: () -> Unit
     ) {
         openAutomationCb = onOpenAutomation ?: openAutomationCb
         beforeEditCb = onBeforeEdit ?: beforeEditCb
+        afterEditCb = onAfterEdit ?: afterEditCb
         parent.removeAllViews()
         val s = track.synth
 
@@ -82,7 +85,7 @@ object SynthVstBuilder {
                 )
                 setOnClickListener {
                     activeTab = idx
-                    build(context, parent, track, openAutomationCb, beforeEditCb, onPresetApplied)
+                    build(context, parent, track, openAutomationCb, beforeEditCb, afterEditCb, onPresetApplied)
                 }
             }
             tabBar.addView(btn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, 72).apply { marginEnd = 8 })
@@ -128,7 +131,7 @@ object SynthVstBuilder {
                 )
                 setOnClickListener {
                     selectedCategory = cat
-                    build(context, parent, track, openAutomationCb, beforeEditCb, onPresetApplied)
+                    build(context, parent, track, openAutomationCb, beforeEditCb, afterEditCb, onPresetApplied)
                 }
             }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, 64).apply { marginEnd = 6 })
         }
@@ -154,7 +157,8 @@ object SynthVstBuilder {
                     beforeEditCb?.invoke()
                     SynthPresets.applyPreset(track, p)
                     onPresetApplied()
-                    build(context, parent, track, openAutomationCb, beforeEditCb, onPresetApplied)
+                    afterEditCb?.invoke()
+                    build(context, parent, track, openAutomationCb, beforeEditCb, afterEditCb, onPresetApplied)
                 }
             }
             presetGrid.addView(b, GridLayout.LayoutParams().apply {
@@ -185,7 +189,8 @@ object SynthVstBuilder {
                 beforeEditCb?.invoke()
                 s.osc1Enabled = !s.osc1Enabled
                 AudioEngine.nativeSetSynthParam(track.index, 64, if (s.osc1Enabled) 1f else 0f)
-                build(context, parent, track, openAutomationCb, beforeEditCb, onPresetApplied)
+                afterEditCb?.invoke()
+                build(context, parent, track, openAutomationCb, beforeEditCb, afterEditCb, onPresetApplied)
             }
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, 56).apply { bottomMargin = 4 })
         addSpinner(context, osc1Right, "Wave 1", SynthPresets.waveNames, s.osc1Wave) {
@@ -224,7 +229,8 @@ object SynthVstBuilder {
                 setOnClickListener {
                     beforeEditCb?.invoke()
                     onToggle()
-                    build(context, parent, track, openAutomationCb, beforeEditCb, onPresetApplied)
+                    afterEditCb?.invoke()
+                    build(context, parent, track, openAutomationCb, beforeEditCb, afterEditCb, onPresetApplied)
                 }
             }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, 56).apply { marginEnd = 6; bottomMargin = 4 })
         }
@@ -302,6 +308,7 @@ object SynthVstBuilder {
             cutoffKnob.value = c; resKnob.value = r
             AudioEngine.nativeSetSynthParam(track.index, 12, c)
             AudioEngine.nativeSetSynthParam(track.index, 13, r)
+            afterEditCb?.invoke()
         }
         val fKnobs = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
         fKnobs.addView(cutoffKnob); fKnobs.addView(resKnob); fKnobs.addView(drvKnob)
@@ -337,6 +344,7 @@ object SynthVstBuilder {
             AudioEngine.nativeSetSynthParam(track.index, 16, d)
             AudioEngine.nativeSetSynthParam(track.index, 17, su)
             AudioEngine.nativeSetSynthParam(track.index, 18, r)
+            afterEditCb?.invoke()
         }
         val volKnobs = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
         volKnobs.addView(vA); volKnobs.addView(vD); volKnobs.addView(vS); volKnobs.addView(vR)
@@ -371,6 +379,7 @@ object SynthVstBuilder {
             AudioEngine.nativeSetSynthParam(track.index, 20, d)
             AudioEngine.nativeSetSynthParam(track.index, 21, su)
             AudioEngine.nativeSetSynthParam(track.index, 22, r)
+            afterEditCb?.invoke()
         }
         val modKnobs = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
         modKnobs.addView(mA); modKnobs.addView(mD); modKnobs.addView(mS); modKnobs.addView(mR)
@@ -483,6 +492,7 @@ object SynthVstBuilder {
                 beforeEditCb?.invoke()
                 s.arpEnabled = !s.arpEnabled
                 AudioEngine.nativeSetSynthParam(track.index, 27, if (s.arpEnabled) 1f else 0f)
+                afterEditCb?.invoke()
                 build(context, parent, track) {}
             }
         })
@@ -526,6 +536,7 @@ object SynthVstBuilder {
                     for (p in 0 until 8) {
                         AudioEngine.nativeSetSynthFxParam(track.index, slot, p, s.synthFxParams[slot][p])
                     }
+                    afterEditCb?.invoke()
                     build(context, parent, track) {}
                 }
             }
@@ -540,6 +551,7 @@ object SynthVstBuilder {
                         beforeEditCb?.invoke()
                         s.synthFxEnabled[slot] = !s.synthFxEnabled[slot]
                         AudioEngine.nativeSetSynthFxSlot(track.index, slot, cur.id, s.synthFxEnabled[slot])
+                        afterEditCb?.invoke()
                         build(context, parent, track) {}
                     }
                 }, LinearLayout.LayoutParams(86, 56))
@@ -559,6 +571,7 @@ object SynthVstBuilder {
                         s.synthFxParams[slot][6] = next
                         AudioEngine.nativeSetSynthFxParam(track.index, slot, 6, next)
                         AudioEngine.nativeSetSynthFxParam(track.index, slot, 7, s.synthFxParams[slot][7])
+                        afterEditCb?.invoke()
                         build(context, parent, track) {}
                     }
                 }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, 56).apply { marginEnd = 8 })
@@ -632,6 +645,7 @@ object SynthVstBuilder {
                 beforeEditCb?.invoke()
                 val next = onToggleEnable()
                 AudioEngine.nativeSetSynthParam(track.index, enableParamId, if (next) 1f else 0f)
+                afterEditCb?.invoke()
                 build(context, parent, track) {}
             }
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, 60).apply { marginEnd = 8 })
@@ -644,6 +658,7 @@ object SynthVstBuilder {
                 beforeEditCb?.invoke()
                 val next = onToggleSync()
                 AudioEngine.nativeSetSynthParam(track.index, syncParamId, if (next) 1f else 0f)
+                afterEditCb?.invoke()
                 build(context, parent, track) {}
             }
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, 60))
@@ -730,7 +745,10 @@ object SynthVstBuilder {
             this.value = initVal
             this.accentColor = Color.parseColor(colorHex)
             this.onDragStart = { beforeEditCb?.invoke() }
-            this.onValueChanged = onChange
+            this.onValueChanged = { v ->
+                onChange(v)
+                afterEditCb?.invoke()
+            }
         }
     }
 
@@ -747,7 +765,10 @@ object SynthVstBuilder {
             this.value = initVal
             this.accentColor = Color.parseColor(colorHex)
             this.onDragStart = { beforeEditCb?.invoke() }
-            this.onValueChanged = onChange
+            this.onValueChanged = { v ->
+                onChange(v)
+                afterEditCb?.invoke()
+            }
             this.onLongTap = { anchor ->
                 val popup = PopupMenu(context, anchor)
                 popup.menu.add(0, 99, 0, "Set Automation: ${AutomationParams.names.getOrElse(autoParamId) { label }}")
@@ -780,7 +801,10 @@ object SynthVstBuilder {
             this.accentColor = Color.parseColor(colorHex)
             this.modBadge = activeSlot?.let { SynthPresets.modSources[s.modSources[it]] }
             this.onDragStart = { beforeEditCb?.invoke() }
-            this.onValueChanged = onChange
+            this.onValueChanged = { v ->
+                onChange(v)
+                afterEditCb?.invoke()
+            }
             this.onLongTap = { anchor ->
                 val popup = PopupMenu(context, anchor)
                 if (autoParamId >= 0) {
@@ -794,6 +818,7 @@ object SynthVstBuilder {
                         openAutomationCb?.invoke(autoParamId)
                         return@setOnMenuItemClickListener true
                     }
+                    beforeEditCb?.invoke()
                     val slot = (0 until 8).firstOrNull { s.modTargets[it] == targetId }
                         ?: (0 until 8).firstOrNull { s.modSources[it] == 0 }
                         ?: 7
@@ -804,6 +829,7 @@ object SynthVstBuilder {
                     AudioEngine.nativeSetSynthParam(track.index, 41 + slot * 3, targetId.toFloat())
                     AudioEngine.nativeSetSynthParam(track.index, 42 + slot * 3, s.modAmounts[slot])
                     this.modBadge = if (item.itemId == 0) null else SynthPresets.modSources[item.itemId]
+                    afterEditCb?.invoke()
                     true
                 }
                 popup.show()
@@ -843,6 +869,7 @@ object SynthVstBuilder {
                         lastSel = pos
                         beforeEditCb?.invoke()
                         onSelect(pos)
+                        afterEditCb?.invoke()
                     }
                 }
                 override fun onNothingSelected(p: AdapterView<*>?) {}

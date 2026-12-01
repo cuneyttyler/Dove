@@ -45,18 +45,7 @@ object ProjectManager {
             ?: emptyList()
     }
 
-    private fun sessionFlagFile(context: Context): File = File(getProjectsDir(context), "session_active.flag")
     private fun autosaveFile(context: Context): File = File(getProjectsDir(context), "autosave_checkpoint.dove")
-
-    fun markSessionActive(context: Context, active: Boolean) {
-        val flag = sessionFlagFile(context)
-        if (active) flag.writeText(System.currentTimeMillis().toString())
-        else if (flag.exists()) flag.delete()
-    }
-
-    fun hasCrashRecovery(context: Context): Boolean {
-        return sessionFlagFile(context).exists() && autosaveFile(context).exists()
-    }
 
     fun loadAutosaveCheckpoint(context: Context): LoadedProject? {
         val f = autosaveFile(context)
@@ -65,10 +54,6 @@ object ProjectManager {
         }
         val tmp = File(getProjectsDir(context), "autosave_checkpoint.dove.tmp")
         return if (tmp.exists()) loadProjectFromFile(tmp) else null
-    }
-
-    fun clearCrashRecovery(context: Context) {
-        sessionFlagFile(context).delete()
     }
 
     private fun writeFileAtomic(target: File, text: String) {
@@ -274,11 +259,6 @@ object ProjectManager {
         }
         root.put("tracks", tArr)
         return root.toString(2)
-    }
-
-    private fun saveProjectToFile(file: File, safeName: String, bpm: Float, tracks: List<DawTrackState>): File {
-        file.writeText(serializeProjectJson(safeName, bpm, tracks))
-        return file
     }
 
     data class LoadedProject(

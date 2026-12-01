@@ -71,7 +71,7 @@ class MainActivity : AppCompatActivity() {
     private var bpm = 120f
     private var currentProjectName = "Untitled"
     private var hasExistingProject = false
-    private var recoveryPromptPending = false
+    private var startupChoicePending = false
     private var currentWorkspaceTab = 0
     private var workspaceTabBeforeAuto = 0
     private var currentAutoParamIds: List<Int> = listOf(0, 1)
@@ -152,13 +152,16 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private val autosaveTicker = object : Runnable {
-        override fun run() {
+    private val debouncedAutosaveRunnable = Runnable { triggerAutosave() }
+
+    private fun scheduleAutoSave(delayMs: Long = 250L) {
+        uiHandler.removeCallbacks(debouncedAutosaveRunnable)
+        if (delayMs <= 0L) {
             triggerAutosave()
-            uiHandler.postDelayed(this, 15000)
+        } else {
+            uiHandler.postDelayed(debouncedAutosaveRunnable, delayMs)
         }
     }
-    private val debouncedAutosaveRunnable = Runnable { triggerAutosave() }
 
     private val permLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -206,11 +209,6 @@ class MainActivity : AppCompatActivity() {
             isAppearanceLightNavigationBars = false
         }
         setContentView(R.layout.activity_main)
-
-        val hadCrash = ProjectManager.hasCrashRecovery(this)
-        val pendingRecovery = if (hadCrash) ProjectManager.loadAutosaveCheckpoint(this) else null
-        recoveryPromptPending = (pendingRecovery != null)
-        ProjectManager.markSessionActive(this, true)
 
         statusText = findViewById(R.id.statusText)
         pianoKeyboard = findViewById(R.id.pianoKeyboard)
@@ -292,19 +290,15 @@ class MainActivity : AppCompatActivity() {
             }
         )
 
-        if (pendingRecovery != null) {
-            showCrashRecoveryDialog(pendingRecovery)
-        } else {
-            loadStarterTemplate()
-            pianoRoll.rangeStartStep = arrangementView.rangeStartStep
-            pianoRoll.rangeEndStep = arrangementView.rangeEndStep
-            AudioEngine.nativeSetLoop(
-                true,
-                arrangementView.rangeStartStep * 0.25,
-                arrangementView.rangeEndStep * 0.25
-            )
-            showStartupProjectDialog()
-        }
+        loadStarterTemplate()
+        pianoRoll.rangeStartStep = arrangementView.rangeStartStep
+        pianoRoll.rangeEndStep = arrangementView.rangeEndStep
+        AudioEngine.nativeSetLoop(
+            true,
+            arrangementView.rangeStartStep * 0.25,
+            arrangementView.rangeEndStep * 0.25
+        )
+        showStartupProjectDialog(isInitialLaunch = true)
     }
 
     private fun setupArrangementCallbacks() {
@@ -714,36 +708,9 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    private fun showCrashRecoveryDialog(recovered: ProjectManager.LoadedProject) {
-        val dlg = showThemedDialog(
-            AlertDialog.Builder(this)
-                .setTitle("Recover Last Session?")
-                .setMessage("Dove closed unexpectedly during '${recovered.name}' (${recovered.trackSpecs.size} tracks, ${recovered.bpm.toInt()} BPM). Recover your last project?")
-                .setPositiveButton("Recover Checkpoint") { _, _ ->
-                    recoveryPromptPending = false
-                    val exists = File(ProjectManager.getProjectsDir(this), "${recovered.name}.dove").exists()
-                    applyLoadedProject(recovered, fromSavedFile = exists)
-                    triggerAutosave()
-                }
-                .setNegativeButton("Start Fresh") { _, _ ->
-                    recoveryPromptPending = false
-                    loadStarterTemplate()
-                    pianoRoll.rangeStartStep = arrangementView.rangeStartStep
-                    pianoRoll.rangeEndStep = arrangementView.rangeEndStep
-                    AudioEngine.nativeSetLoop(
-                        true,
-                        arrangementView.rangeStartStep * 0.25,
-                        arrangementView.rangeEndStep * 0.25
-                    )
-                    showStartupProjectDialog()
-                }
-        )
-        dlg.setCancelable(false)
-        dlg.setCanceledOnTouchOutside(false)
-    }
-
     private fun triggerAutosave() {
-        if (recoveryPromptPending || tracks.isEmpty()) return
+        uiHandler.removeCallbacks(debouncedAutosaveRunnable)
+        if (startupChoicePending || isRestoringState || tracks.isEmpty()) return
         ProjectManager.saveAutosaveCheckpoint(
             context = this,
             name = currentProjectName,
@@ -759,6 +726,23 @@ class MainActivity : AppCompatActivity() {
             masterFxEnabled = masterFxEnabled,
             masterFxParams = masterFxParams
         )
+        if (hasExistingProject) {
+            ProjectManager.saveProject(
+                context = this,
+                name = currentProjectName,
+                bpm = bpm,
+                tracks = tracks,
+                rangeStartStep = arrangementView.rangeStartStep,
+                rangeEndStep = arrangementView.rangeEndStep,
+                selectedTrackIdx = selectedTrackIdx,
+                selectedClipId = selectedClipId,
+                masterVolume = masterVolume,
+                masterPan = 0.0f,
+                masterFxSlots = masterFxSlots,
+                masterFxEnabled = masterFxEnabled,
+                masterFxParams = masterFxParams
+            )
+        }
     }
 
     private fun loadStarterTemplate() {
@@ -787,7 +771,8 @@ class MainActivity : AppCompatActivity() {
         selectedClipId = null
     }
 
-    private fun showStartupProjectDialog() {
+    private fun showStartupProjectDialog(isInitialLaunch: Boolean = false) {
+        if (isInitialLaunch) startupChoicePending = true
         val recent = ProjectManager.listRecentProjects(this)
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -805,22 +790,46 @@ class MainActivity : AppCompatActivity() {
             .setCancelable(true)
             .create()
 
+        dlg.setOnCancelListener {
+            if (startupChoicePending) {
+                startupChoicePending = false
+                triggerAutosave()
+            }
+        }
+
         layout.addView(styledDialogBtn("New Project (Grand + Synth + Drums)", "#0284C7") {
+            startupChoicePending = false
+            if (!isInitialLaunch) {
+                loadStarterTemplate()
+                pianoRoll.rangeStartStep = arrangementView.rangeStartStep
+                pianoRoll.rangeEndStep = arrangementView.rangeEndStep
+                AudioEngine.nativeSetLoop(
+                    true,
+                    arrangementView.rangeStartStep * 0.25,
+                    arrangementView.rangeEndStep * 0.25
+                )
+            }
+            triggerAutosave()
             dlg.dismiss()
         })
         layout.addView(styledDialogBtn("New Empty Project", "#1E293B") {
+            startupChoicePending = false
             loadEmptyProject()
+            triggerAutosave()
             dlg.dismiss()
         })
         val lastCheckpoint = ProjectManager.loadAutosaveCheckpoint(this)?.takeIf { it.trackSpecs.isNotEmpty() }
         if (lastCheckpoint != null) {
             layout.addView(styledDialogBtn("Continue Last Session (${lastCheckpoint.name})", "#0F766E") {
+                startupChoicePending = false
                 val exists = File(ProjectManager.getProjectsDir(this), "${lastCheckpoint.name}.dove").exists()
                 applyLoadedProject(lastCheckpoint, fromSavedFile = exists)
+                triggerAutosave()
                 dlg.dismiss()
             })
         }
         layout.addView(styledDialogBtn("Open Project from Folder...", "#1E293B") {
+            startupChoicePending = false
             dlg.dismiss()
             showOpenProjectDialog()
         })
@@ -834,7 +843,11 @@ class MainActivity : AppCompatActivity() {
             })
             for (f in recent.take(5)) {
                 layout.addView(styledDialogBtn(f.nameWithoutExtension, "#171E2B") {
-                    ProjectManager.loadProjectFromFile(f)?.let { applyLoadedProject(it) }
+                    startupChoicePending = false
+                    ProjectManager.loadProjectFromFile(f)?.let {
+                        applyLoadedProject(it)
+                        triggerAutosave()
+                    }
                     dlg.dismiss()
                 })
             }
@@ -988,8 +1001,7 @@ class MainActivity : AppCompatActivity() {
         undoStack.addLast(snap)
         redoStack.clear()
         updateUndoRedoUi()
-        uiHandler.removeCallbacks(debouncedAutosaveRunnable)
-        uiHandler.postDelayed(debouncedAutosaveRunnable, 400)
+        scheduleAutoSave(250L)
     }
 
     private fun performUndo() {
@@ -999,6 +1011,7 @@ class MainActivity : AppCompatActivity() {
         val prev = undoStack.removeLast()
         restoreSnapshot(prev)
         updateUndoRedoUi()
+        triggerAutosave()
     }
 
     private fun performRedo() {
@@ -1008,6 +1021,7 @@ class MainActivity : AppCompatActivity() {
         val next = redoStack.removeLast()
         restoreSnapshot(next)
         updateUndoRedoUi()
+        triggerAutosave()
     }
 
     private fun updateUndoRedoUi() {
@@ -1054,6 +1068,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun applyLoadedProject(proj: ProjectManager.LoadedProject, fromSavedFile: Boolean = true) {
+        startupChoicePending = false
         isRestoringState = true
         try {
             undoStack.clear()
@@ -1064,6 +1079,7 @@ class MainActivity : AppCompatActivity() {
         } finally {
             isRestoringState = false
         }
+        triggerAutosave()
     }
 
     private fun applyProjectInternal(
@@ -1206,6 +1222,7 @@ class MainActivity : AppCompatActivity() {
             masterFxParams = masterFxParams
         )
         hasExistingProject = true
+        triggerAutosave()
         Toast.makeText(this, "Saved: ${file.name}", Toast.LENGTH_SHORT).show()
     }
 
@@ -1289,8 +1306,8 @@ class MainActivity : AppCompatActivity() {
         addSection("Transport, Undo & Projects", listOf(
             "Undo (↶) / Redo (↷) steps backward or forward across track, clip, note, synth, FX, and automation edits.",
             "Tap Play + Rec to record live from the bottom keyboard or USB/Bluetooth MIDI (bars extend dynamically as you play).",
-            "Save Project saves directly when editing an existing saved project; Save As... asks for a new project name.",
-            "Open Project... opens Dove's saved projects folder directly with one-tap loading."
+            "Every change saves automatically to your current session (and directly to your .dove file once saved or opened).",
+            "Save Project saves immediately to the current project file; Save As... asks for a new project name; Open Project... loads from Dove's folder."
         ))
 
         scroll.addView(content)
@@ -1562,6 +1579,7 @@ class MainActivity : AppCompatActivity() {
         runOnUiThread {
             pianoRoll.invalidate()
             arrangementView.tracks = tracks.toList()
+            scheduleAutoSave(250L)
         }
     }
 
@@ -1589,6 +1607,7 @@ class MainActivity : AppCompatActivity() {
         runOnUiThread {
             pianoRoll.invalidate()
             arrangementView.tracks = tracks.toList()
+            scheduleAutoSave(250L)
         }
     }
 
@@ -1613,6 +1632,7 @@ class MainActivity : AppCompatActivity() {
         for (trk in touched) syncTrackToEngine(trk)
         pianoRoll.invalidate()
         arrangementView.tracks = tracks.toList()
+        triggerAutosave()
     }
 
     private fun handleIncomingNote(note: Int, velocity: Int, isOn: Boolean) {
@@ -1736,6 +1756,7 @@ class MainActivity : AppCompatActivity() {
             AudioEngine.nativeSetBpm(bpm)
             txtBpm.text = "${bpm.toInt()} BPM"
             updateTransportTime(arrangementView.playheadBeat)
+            triggerAutosave()
         }
 
         findViewById<Button>(R.id.btnBpmUp).setOnClickListener {
@@ -1744,6 +1765,7 @@ class MainActivity : AppCompatActivity() {
             AudioEngine.nativeSetBpm(bpm)
             txtBpm.text = "${bpm.toInt()} BPM"
             updateTransportTime(arrangementView.playheadBeat)
+            triggerAutosave()
         }
 
         findViewById<Button>(R.id.btnToggleKeys).setOnClickListener {
@@ -1954,6 +1976,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             rebuildTrackList()
         }
+        if (recordUndo) triggerAutosave()
     }
 
     private fun addFxToMaster(fx: DawFx) {
@@ -1970,6 +1993,7 @@ class MainActivity : AppCompatActivity() {
         if (fxScroll.visibility == View.VISIBLE && isMasterSelected) {
             rebuildFxPanel()
         }
+        triggerAutosave()
     }
 
     private fun addFxToTrack(t: DawTrackState, fx: DawFx) {
@@ -1986,6 +2010,7 @@ class MainActivity : AppCompatActivity() {
         if (fxScroll.visibility == View.VISIBLE && tracks.getOrNull(selectedTrackIdx)?.index == t.index) {
             rebuildFxPanel()
         }
+        triggerAutosave()
     }
 
     private fun refreshAutoParamSpinner(t: DawTrackState) {
@@ -2530,10 +2555,11 @@ class MainActivity : AppCompatActivity() {
                     if (fromUser) {
                         masterVolume = p / 100f
                         AudioEngine.nativeSetMasterVolume(masterVolume)
+                        scheduleAutoSave(250L)
                     }
                 }
                 override fun onStartTrackingTouch(sb: SeekBar?) { pushUndoSnapshot() }
-                override fun onStopTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) { triggerAutosave() }
             })
         }
         masterCtrl.addView(btnMasterFx, LinearLayout.LayoutParams(78, 52))
@@ -2643,6 +2669,7 @@ class MainActivity : AppCompatActivity() {
                         tracks.removeAt(listPos)
                         selectedTrackIdx = selectedTrackIdx.coerceIn(0, tracks.size - 1)
                         selectTrackByListPos(selectedTrackIdx)
+                        triggerAutosave()
                     }
                 }, LinearLayout.LayoutParams(52, 52))
             }
@@ -2667,6 +2694,7 @@ class MainActivity : AppCompatActivity() {
                     t.mute = !t.mute
                     AudioEngine.nativeSetTrackMute(t.index, t.mute)
                     rebuildTrackList()
+                    triggerAutosave()
                 }
             }
             val btnS = Button(this).apply {
@@ -2680,6 +2708,7 @@ class MainActivity : AppCompatActivity() {
                     t.solo = !t.solo
                     AudioEngine.nativeSetTrackSolo(t.index, t.solo)
                     rebuildTrackList()
+                    triggerAutosave()
                 }
             }
             val activeFxCount = t.fxSlots.count { it != DawFx.NONE }
@@ -2738,10 +2767,11 @@ class MainActivity : AppCompatActivity() {
                         if (fromUser) {
                             t.volume = p / 100f
                             AudioEngine.nativeSetTrackVolume(t.index, t.volume)
+                            scheduleAutoSave(250L)
                         }
                     }
                     override fun onStartTrackingTouch(sb: SeekBar?) { pushUndoSnapshot() }
-                    override fun onStopTrackingTouch(sb: SeekBar?) {}
+                    override fun onStopTrackingTouch(sb: SeekBar?) { triggerAutosave() }
                 })
                 attachSliderLongTap(this, t, 0, "Track Volume")
             }
@@ -2764,10 +2794,11 @@ class MainActivity : AppCompatActivity() {
                         if (fromUser) {
                             t.pan = ((p / 100f) - 1f).coerceIn(-1f, 1f)
                             AudioEngine.nativeSetTrackPan(t.index, t.pan)
+                            scheduleAutoSave(250L)
                         }
                     }
                     override fun onStartTrackingTouch(sb: SeekBar?) { pushUndoSnapshot() }
-                    override fun onStopTrackingTouch(sb: SeekBar?) {}
+                    override fun onStopTrackingTouch(sb: SeekBar?) { triggerAutosave() }
                 })
                 attachSliderLongTap(this, t, 1, "Track Pan")
             }
@@ -2841,6 +2872,7 @@ class MainActivity : AppCompatActivity() {
             AudioEngine.nativeSetSamplerAdsr(t.index, t.samplerAttack, t.samplerDecay, t.samplerSustain, t.samplerRelease)
             AudioEngine.nativeSetTrackSustainLoop(t.index, t.catalogItem.sustainLoop)
             envView.setAdsr(t.samplerAttack, t.samplerDecay, t.samplerSustain, t.samplerRelease)
+            scheduleAutoSave(250L)
         }
 
         kA.onValueChanged = { t.samplerAttack = it; pushAdsr() }
@@ -2851,6 +2883,7 @@ class MainActivity : AppCompatActivity() {
             t.samplerAttack = a; t.samplerDecay = d; t.samplerSustain = s; t.samplerRelease = r
             kA.value = a; kD.value = d; kS.value = s; kR.value = r
             AudioEngine.nativeSetSamplerAdsr(t.index, a, d, s, r)
+            scheduleAutoSave(250L)
         }
 
         val card = LinearLayout(this).apply {
@@ -2890,6 +2923,9 @@ class MainActivity : AppCompatActivity() {
                     },
                     onBeforeEdit = {
                         pushUndoSnapshot()
+                    },
+                    onAfterEdit = {
+                        scheduleAutoSave(250L)
                     },
                     onPresetApplied = {
                         t.sampleStatus = t.synth.presetName
@@ -3034,6 +3070,7 @@ class MainActivity : AppCompatActivity() {
                         for (pIdx in 0 until 8) onParamChanged(slot, pIdx, fxParams[slot][pIdx])
                         rebuildTrackList()
                         rebuildFxPanel()
+                        triggerAutosave()
                     }
                 }
                 override fun onNothingSelected(p: AdapterView<*>?) {}
@@ -3050,6 +3087,7 @@ class MainActivity : AppCompatActivity() {
                     fxEnabled[slot] = !fxEnabled[slot]
                     onSlotChanged(slot, currentFx, fxEnabled[slot])
                     rebuildFxPanel()
+                    triggerAutosave()
                 }
             }, LinearLayout.LayoutParams(86, 60))
         }
@@ -3076,6 +3114,7 @@ class MainActivity : AppCompatActivity() {
                         onParamChanged(slot, 6, next)
                         onParamChanged(slot, 7, fxParams[slot][7])
                         rebuildFxPanel()
+                        triggerAutosave()
                     }
                 }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, 56).apply { marginEnd = 8 })
                 if (synced) {
@@ -3092,6 +3131,7 @@ class MainActivity : AppCompatActivity() {
                                     fxParams[slot][7] = target
                                     vis.invalidate()
                                     onParamChanged(slot, 7, target)
+                                    triggerAutosave()
                                 }
                             }
                             override fun onNothingSelected(p: AdapterView<*>?) {}
@@ -3118,6 +3158,7 @@ class MainActivity : AppCompatActivity() {
                         fxParams[slot][pid] = v
                         vis.invalidate()
                         onParamChanged(slot, pid, v)
+                        scheduleAutoSave(250L)
                     }
                 })
             }
@@ -3161,24 +3202,16 @@ class MainActivity : AppCompatActivity() {
         audioStatus = if (ok) "Oboe ${AudioEngine.nativeGetSampleRate()}Hz" else "Audio failed"
         midiInputManager.start()
         uiHandler.post(playheadTicker)
-        uiHandler.postDelayed(autosaveTicker, 15000)
         updateStatus()
     }
 
     override fun onPause() {
         super.onPause()
         uiHandler.removeCallbacks(playheadTicker)
-        uiHandler.removeCallbacks(autosaveTicker)
+        uiHandler.removeCallbacks(debouncedAutosaveRunnable)
         triggerAutosave()
         midiInputManager.stop()
         AudioEngine.nativeStop()
-    }
-
-    override fun onDestroy() {
-        if (isFinishing) {
-            ProjectManager.clearCrashRecovery(this)
-        }
-        super.onDestroy()
     }
 
     private fun updateStatus() {
