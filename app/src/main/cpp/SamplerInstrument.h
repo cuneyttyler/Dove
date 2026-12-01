@@ -24,13 +24,13 @@ public:
     static constexpr int kMaxVoices = 32;
 
     float gainScale = 1.15f;
-    float attack = 0.005f;
+    float attack = 0.0005f;
     float decay = 0.3f;
     float sustain = 1.0f;
     float release = 0.28f;
 
     void setAdsr(float a, float d, float s, float r) {
-        attack = 0.002f + std::clamp(a, 0.0f, 1.0f) * 2.0f;
+        attack = 0.0005f + std::clamp(a, 0.0f, 1.0f) * 1.5f;
         decay = 0.01f + std::clamp(d, 0.0f, 1.0f) * 2.5f;
         sustain = std::clamp(s, 0.0f, 1.0f);
         release = 0.01f + std::clamp(r, 0.0f, 1.0f) * 3.0f;

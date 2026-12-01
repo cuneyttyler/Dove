@@ -165,12 +165,12 @@ object SampleLoader {
             val keyIdx = i / 4
             val note = 21 + keyIdx
             val velLayer = i % 4
-            if (velLayer != 2 || (keyIdx % 2 != 0)) continue
+            if (velLayer != 2 || (keyIdx % 3 != 0)) continue
 
             val entry = entries[i]
             val nextOff = if (i + 1 < entries.size) entries[i + 1].offset else Long.MAX_VALUE
             val availFrames = ((nextOff - entry.offset) / (2L * entry.channels)).toInt().coerceAtLeast(0)
-            val maxFrames = minOf(entry.numFrames, availFrames, entry.sampleRate * 8)
+            val maxFrames = minOf(entry.numFrames, availFrames, entry.sampleRate * 6)
             if (maxFrames <= 16) continue
             val byteCount = maxFrames * entry.channels * 2
             val pcmBuf = ByteBuffer.allocate(byteCount).order(ByteOrder.LITTLE_ENDIAN)
@@ -183,23 +183,30 @@ object SampleLoader {
             val actualFrames = readTotal / (2 * entry.channels)
             if (actualFrames <= 16) continue
             pcmBuf.flip()
-            val floats = FloatArray(actualFrames) {
-                if (entry.channels == 2) {
-                    val l = pcmBuf.short / 32768.0f
-                    val r = pcmBuf.short / 32768.0f
-                    (l + r) * 0.5f
-                } else {
-                    pcmBuf.short / 32768.0f
-                }
+            val totalSamples = actualFrames * entry.channels
+            var peak = 0.0f
+            val floats = FloatArray(totalSamples) {
+                val v = pcmBuf.short / 32768.0f
+                val av = kotlin.math.abs(v)
+                if (av > peak) peak = av
+                v
+            }
+            if (peak in 0.005f..0.3f) {
+                val boost = minOf(4.0f, 0.6f / peak)
+                for (s in floats.indices) floats[s] = (floats[s] * boost).coerceIn(-1.0f, 1.0f)
             }
             // Smooth tail fadeout so sustained notes never click
             val fadeLen = minOf(actualFrames, entry.sampleRate / 4)
             for (f in 0 until fadeLen) {
-                floats[actualFrames - 1 - f] *= (f.toFloat() / fadeLen)
+                val scale = f.toFloat() / fadeLen
+                val base = (actualFrames - 1 - f) * entry.channels
+                for (c in 0 until entry.channels) {
+                    floats[base + c] *= scale
+                }
             }
             AudioEngine.nativeAddTrackSampleRegion(
                 trackIdx, note, 0, 127, 0, 127,
-                entry.sampleRate, 1, floats
+                entry.sampleRate, entry.channels, floats
             )
             count++
         }
