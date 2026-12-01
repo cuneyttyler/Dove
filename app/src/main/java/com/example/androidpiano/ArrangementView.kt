@@ -23,13 +23,23 @@ class ArrangementView @JvmOverloads constructor(
     var selectedClipId: Long? = null
         set(v) { field = v; invalidate() }
     var playheadBeat: Float = 0f
-        set(v) { field = v; invalidate() }
+        set(v) {
+            field = v
+            if (followPlayhead && width > 0) {
+                val px = (v / 4f) * barWidthPx - scrollX
+                if (px > width * 0.78f || px < 0f) {
+                    scrollX = ((v / 4f) * barWidthPx - width * 0.65f).coerceAtLeast(0f)
+                }
+            }
+            invalidate()
+        }
+    var followPlayhead: Boolean = false
     var gridStepSize: Int = 16 // 4=1/4 bar, 8=1/2 bar, 16=1 bar, 32=2 bars
         set(v) { field = v.coerceIn(4, 32); invalidate() }
     var rangeStartStep: Int = 0
         set(v) { field = v.coerceIn(0, (rangeEndStep - 4).coerceAtLeast(0)); invalidate() }
     var rangeEndStep: Int = 64
-        set(v) { field = v.coerceIn(rangeStartStep + 4, totalBars * 16); invalidate() }
+        set(v) { field = v.coerceAtLeast(rangeStartStep + 4); invalidate() }
 
     var onSelectionChanged: ((trackPos: Int, clip: DawClip?) -> Unit)? = null
     var onClipOpenRequested: ((trackPos: Int, clip: DawClip) -> Unit)? = null
@@ -39,7 +49,6 @@ class ArrangementView @JvmOverloads constructor(
     var onRangeChanged: ((startStep: Int, endStep: Int) -> Unit)? = null
     var onBeforeMutate: (() -> Unit)? = null
 
-    private val totalBars = 16
     private val headerH = 44f
     private var barWidthPx = 210f
     private var rowHeightPx = 124f
@@ -84,9 +93,8 @@ class ArrangementView @JvmOverloads constructor(
     }
 
     private fun clampScroll() {
-        val maxScrollX = (totalBars * barWidthPx - width).coerceAtLeast(0f)
         val maxScrollY = (tracks.size * rowHeightPx - (height - headerH)).coerceAtLeast(0f)
-        scrollX = scrollX.coerceIn(0f, maxScrollX)
+        scrollX = scrollX.coerceAtLeast(0f)
         scrollY = scrollY.coerceIn(0f, maxScrollY)
     }
 
@@ -100,6 +108,22 @@ class ArrangementView @JvmOverloads constructor(
     })
 
     private val gestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+        override fun onDown(e: MotionEvent): Boolean = true
+
+        override fun onScroll(
+            e1: MotionEvent?,
+            e2: MotionEvent,
+            distanceX: Float,
+            distanceY: Float
+        ): Boolean {
+            if (isTwoFingerPanning || draggingRangeMarker != 0) return false
+            scrollX += distanceX
+            scrollY += distanceY
+            clampScroll()
+            invalidate()
+            return true
+        }
+
         override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
             if (isTwoFingerPanning || e.y < headerH) return true
             val trackPos = trackAtY(e.y)
@@ -156,7 +180,7 @@ class ArrangementView @JvmOverloads constructor(
     })
 
     private fun trackAtY(y: Float): Int = ((y - headerH + scrollY) / rowHeightPx).toInt()
-    private fun stepAtX(x: Float): Int = (((x + scrollX) / (barWidthPx / 16f)).toInt()).coerceIn(0, totalBars * 16 - 1)
+    private fun stepAtX(x: Float): Int = (((x + scrollX) / (barWidthPx / 16f)).toInt()).coerceAtLeast(0)
 
     private fun findClipAt(trackPos: Int, step: Int): DawClip? {
         val t = tracks.getOrNull(trackPos) ?: return null
@@ -170,9 +194,11 @@ class ArrangementView @JvmOverloads constructor(
 
         val stepW = barWidthPx / 16f
 
-        // Sub-grid lines according to gridStepSize
-        val totalSteps = totalBars * 16
-        for (s in 0..totalSteps step gridStepSize) {
+        // Dynamic unlimited grid lines across visible viewport
+        val firstVisStep = ((scrollX / stepW).toInt() - gridStepSize).coerceAtLeast(0)
+        val startGridStep = (firstVisStep / gridStepSize) * gridStepSize
+        val endGridStep = ((scrollX + w) / stepW).toInt() + gridStepSize
+        for (s in startGridStep..endGridStep step gridStepSize) {
             val x = s * stepW - scrollX
             if (x < -10f || x > w + 10f) continue
             canvas.drawLine(x, headerH, x, h, if (s % 16 == 0) barLinePaint else subGridPaint)
@@ -206,7 +232,9 @@ class ArrangementView @JvmOverloads constructor(
                 for ((relStep, note) in clip.notes) {
                     val nx = clipRect.left + 6f + (relStep.toFloat() / clip.lengthSteps.coerceAtLeast(1)) * (clipRect.width() - 12f)
                     val ny = clipRect.bottom - 8f - (((note - 48).coerceIn(0, 36)) / 36f) * (clipRect.height() - 16f)
-                    canvas.drawLine(nx, ny, (nx + stepW * 0.7f).coerceAtMost(clipRect.right - 4f), ny, noteMiniPaint)
+                    val lenSteps = clip.noteLengths[Pair(relStep, note)] ?: 1
+                    val noteW = ((lenSteps.toFloat() / clip.lengthSteps.coerceAtLeast(1)) * (clipRect.width() - 12f)).coerceAtLeast(stepW * 0.65f)
+                    canvas.drawLine(nx, ny, (nx + noteW).coerceAtMost(clipRect.right - 4f), ny, noteMiniPaint)
                 }
             }
         }
@@ -223,7 +251,9 @@ class ArrangementView @JvmOverloads constructor(
 
         canvas.drawRect(0f, 0f, w, headerH, headerPaint)
         canvas.drawRect(rStartX.coerceIn(0f, w), 0f, rEndX.coerceIn(0f, w), 12f, rangeSpanPaint)
-        for (b in 0 until totalBars) {
+        val firstBar = (scrollX / barWidthPx).toInt().coerceAtLeast(0)
+        val lastBar = ((scrollX + w) / barWidthPx).toInt() + 1
+        for (b in firstBar..lastBar) {
             val x = b * barWidthPx - scrollX
             if (x < -barWidthPx || x > w) continue
             canvas.drawLine(x, 0f, x, headerH, barLinePaint)
@@ -253,7 +283,7 @@ class ArrangementView @JvmOverloads constructor(
     private fun beatSnappedStepAtX(x: Float): Int {
         val raw = ((x + scrollX) / (barWidthPx / 16f))
         val snapped = Math.round(raw / 4f) * 4
-        return snapped.coerceIn(0, totalBars * 16)
+        return snapped.coerceAtLeast(0)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -292,7 +322,7 @@ class ArrangementView @JvmOverloads constructor(
                     if (draggingRangeMarker == 1) {
                         rangeStartStep = step.coerceIn(0, rangeEndStep - 4)
                     } else {
-                        rangeEndStep = step.coerceIn(rangeStartStep + 4, totalBars * 16)
+                        rangeEndStep = step.coerceAtLeast(rangeStartStep + 4)
                     }
                     parent?.requestDisallowInterceptTouchEvent(true)
                     invalidate()
@@ -305,7 +335,7 @@ class ArrangementView @JvmOverloads constructor(
                     if (draggingRangeMarker == 1) {
                         rangeStartStep = step.coerceIn(0, rangeEndStep - 4)
                     } else {
-                        rangeEndStep = step.coerceIn(rangeStartStep + 4, totalBars * 16)
+                        rangeEndStep = step.coerceAtLeast(rangeStartStep + 4)
                     }
                     invalidate()
                     return true

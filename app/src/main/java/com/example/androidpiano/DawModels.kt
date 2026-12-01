@@ -114,8 +114,9 @@ object AutomationParams {
 data class DawClip(
     val id: Long,
     var startStep: Int,   // 16th-note step index (4 steps = 1 beat, 16 steps = 1 bar)
-    var lengthSteps: Int, // default 16 (1 bar)
-    val notes: MutableSet<Pair<Int, Int>> = mutableSetOf() // (relativeStep in 0 until lengthSteps, midiNote)
+    var lengthSteps: Int, // bar/clip length in steps (grows cleanly if notes sustain)
+    val notes: MutableSet<Pair<Int, Int>> = mutableSetOf(), // (relativeStep in 0 until lengthSteps, midiNote)
+    val noteLengths: MutableMap<Pair<Int, Int>, Int> = mutableMapOf() // optional duration in steps (>=1)
 )
 
 data class DawTrackState(

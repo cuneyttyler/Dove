@@ -183,7 +183,10 @@ object ProjectManager {
                 cj.put("len", clip.lengthSteps)
                 val cnArr = JSONArray()
                 for ((step, note) in clip.notes) {
-                    cnArr.put(JSONObject().put("s", step).put("n", note))
+                    val nj = JSONObject().put("s", step).put("n", note)
+                    val len = clip.noteLengths[Pair(step, note)] ?: 1
+                    if (len > 1) nj.put("l", len)
+                    cnArr.put(nj)
                 }
                 cj.put("notes", cnArr)
                 cArr.put(cj)
@@ -290,12 +293,16 @@ object ProjectManager {
                     for (c in 0 until cArr.length()) {
                         val cj = cArr.getJSONObject(c)
                         val clipNotes = mutableSetOf<Pair<Int, Int>>()
+                        val clipLens = mutableMapOf<Pair<Int, Int>, Int>()
                         val cnArr = cj.optJSONArray("notes") ?: JSONArray()
                         for (j in 0 until cnArr.length()) {
                             val nj = cnArr.getJSONObject(j)
-                            clipNotes.add(Pair(nj.getInt("s"), nj.getInt("n")))
+                            val key = Pair(nj.getInt("s"), nj.getInt("n"))
+                            clipNotes.add(key)
+                            val len = nj.optInt("l", 1)
+                            if (len > 1) clipLens[key] = len
                         }
-                        clips.add(DawClip(cj.optLong("id", System.nanoTime()), cj.getInt("start"), cj.getInt("len"), clipNotes))
+                        clips.add(DawClip(cj.optLong("id", System.nanoTime()), cj.getInt("start"), cj.getInt("len"), clipNotes, clipLens))
                     }
                 } else {
                     val notes = mutableSetOf<Pair<Int, Int>>()
@@ -758,8 +765,9 @@ object ProjectManager {
                 for ((relStep, note) in clip.notes) {
                     val absStep = clip.startStep + relStep
                     if (absStep in startStep until endStep) {
+                        val lenSteps = clip.noteLengths[Pair(relStep, note)] ?: 1
                         val tickOn = (absStep - startStep) * ticksPerStep
-                        val tickOff = tickOn + (ticksPerStep - 12)
+                        val tickOff = tickOn + (lenSteps * ticksPerStep - 12).coerceAtLeast(24)
                         evs.add(Triple(tickOn, 0x90 or ch, note.coerceIn(0, 127)))
                         evs.add(Triple(tickOff, 0x80 or ch, note.coerceIn(0, 127)))
                     }

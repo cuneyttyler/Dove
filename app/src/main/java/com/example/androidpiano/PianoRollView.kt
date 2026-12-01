@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.util.AttributeSet
+import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.View
 
@@ -25,8 +26,18 @@ class PianoRollView @JvmOverloads constructor(
     var playheadBeat: Float = -1f
         set(value) {
             field = value
+            if (followPlayhead && value >= 0f && width > 0) {
+                val gridLeft = if (automationMode) 0f else keyRulerWidth
+                val gridW = (width - gridLeft).coerceAtLeast(1f)
+                val cellW = (gridW / 64f).coerceAtLeast(18f)
+                val px = (value / 0.25f) * cellW - scrollX
+                if (px > gridW * 0.8f || px < 0f) {
+                    scrollX = ((value / 0.25f) * cellW - gridW * 0.65f).coerceAtLeast(0f)
+                }
+            }
             invalidate()
         }
+    var followPlayhead: Boolean = false
 
     var selectedClipId: Long? = null
         set(value) {
@@ -35,10 +46,24 @@ class PianoRollView @JvmOverloads constructor(
         }
 
     private var track: DawTrackState? = null
-    private val totalSteps = 64 // 4 bars full track view
+    private var scrollX = 0f
     private val baseNote = 60   // C4
     private val rows = 13       // C4..C5
     private val keyRulerWidth = 74f
+
+    private fun currentTotalSteps(): Int {
+        val t = track
+        val maxClipEnd = t?.clips?.maxOfOrNull { it.startStep + it.lengthSteps } ?: 64
+        val playStep = if (playheadBeat >= 0f) (playheadBeat / 0.25f).toInt() + 16 else 64
+        val rawMax = maxOf(64, maxClipEnd, playStep)
+        return ((rawMax + 15) / 16) * 16
+    }
+
+    private fun cellWidthPx(): Float {
+        val gridLeft = if (automationMode) 0f else keyRulerWidth
+        val gridW = (width - gridLeft).coerceAtLeast(1f)
+        return (gridW / 64f).coerceAtLeast(18f)
+    }
 
     private val bgPaint = Paint().apply { color = Color.parseColor("#0B0E14") }
     private val selRegionPaint = Paint().apply { color = Color.argb(28, 56, 189, 248) }
@@ -67,7 +92,18 @@ class PianoRollView @JvmOverloads constructor(
 
     fun bindTrack(t: DawTrackState, clipId: Long? = null) {
         track = t
-        selectedClipId = clipId ?: t.clips.firstOrNull()?.id
+        val targetId = clipId ?: t.clips.firstOrNull()?.id
+        selectedClipId = targetId
+        val sel = t.clips.firstOrNull { it.id == targetId }
+        if (sel != null && width > 0) {
+            val gridW = (width - keyRulerWidth).coerceAtLeast(1f)
+            val cw = (gridW / 64f).coerceAtLeast(18f)
+            val sx = sel.startStep * cw
+            val ex = (sel.startStep + sel.lengthSteps) * cw
+            if (sx < scrollX || ex > scrollX + gridW) {
+                scrollX = sx.coerceAtLeast(0f)
+            }
+        }
         invalidate()
     }
 
@@ -77,16 +113,15 @@ class PianoRollView @JvmOverloads constructor(
         canvas.drawRect(0f, 0f, w, h, bgPaint)
 
         val gridLeft = if (automationMode) 0f else keyRulerWidth
-        val gridW = (w - gridLeft).coerceAtLeast(1f)
-        val cellW = gridW / totalSteps
+        val cellW = cellWidthPx()
         val cellH = h / rows
 
         val t = track
         val selClip = t?.clips?.firstOrNull { it.id == selectedClipId }
         if (selClip != null) {
-            val sx = gridLeft + selClip.startStep * cellW
-            val ex = gridLeft + (selClip.startStep + selClip.lengthSteps) * cellW
-            canvas.drawRect(sx, 0f, ex, h, selRegionPaint)
+            val sx = (gridLeft + selClip.startStep * cellW - scrollX).coerceAtLeast(gridLeft)
+            val ex = (gridLeft + (selClip.startStep + selClip.lengthSteps) * cellW - scrollX).coerceAtMost(w)
+            if (ex > sx) canvas.drawRect(sx, 0f, ex, h, selRegionPaint)
         }
 
         if (!automationMode) {
@@ -97,14 +132,14 @@ class PianoRollView @JvmOverloads constructor(
                 if (isBlack) {
                     canvas.drawRect(gridLeft, top, w, top + cellH, rowDarkPaint)
                 }
-                canvas.drawRect(0f, top, keyRulerWidth - 2f, top + cellH - 1f, if (isBlack) blackKeyPaint else whiteKeyPaint)
-                keyLabelPaint.color = if (isBlack) Color.WHITE else Color.BLACK
-                canvas.drawText(noteName(note), 8f, top + cellH * 0.68f, keyLabelPaint)
             }
         }
 
-        for (s in 0..totalSteps) {
-            val x = gridLeft + s * cellW
+        val firstVisStep = ((scrollX / cellW).toInt() - 1).coerceAtLeast(0)
+        val lastVisStep = ((scrollX + (w - gridLeft)) / cellW).toInt() + 2
+        for (s in firstVisStep..lastVisStep) {
+            val x = gridLeft + s * cellW - scrollX
+            if (x < gridLeft - 1f || x > w + 1f) continue
             val p = when {
                 s % 16 == 0 -> barPaint
                 s % 4 == 0 -> beatPaint
@@ -117,106 +152,152 @@ class PianoRollView @JvmOverloads constructor(
             canvas.drawLine(gridLeft, y, w, y, gridPaint)
         }
 
-        if (t == null) return
-
-        if (!automationMode) {
-            // Draw all clips in the whole track: selected clip bright, other clips dimmed
-            for (clip in t.clips) {
-                val isSel = clip.id == selectedClipId
-                val paint = if (isSel) noteActivePaint else noteDimPaint
-                for ((relStep, note) in clip.notes) {
-                    val globalStep = clip.startStep + relStep
-                    val r = (baseNote + rows - 1) - note
-                    if (r in 0 until rows && globalStep in 0 until totalSteps) {
-                        val left = gridLeft + globalStep * cellW + 1.5f
-                        val top = r * cellH + 2.5f
-                        canvas.drawRoundRect(left, top, left + cellW - 3f, top + cellH - 5f, 4f, 4f, paint)
-                        if (isSel && cellW >= 18f) {
-                            canvas.drawText(noteName(note), left + (cellW - 3f) / 2f, top + cellH * 0.62f, noteTextPaint)
+        if (t != null) {
+            if (!automationMode) {
+                // Draw all clips in the whole track: selected clip bright, other clips dimmed
+                for (clip in t.clips) {
+                    val isSel = clip.id == selectedClipId
+                    val paint = if (isSel) noteActivePaint else noteDimPaint
+                    for ((relStep, note) in clip.notes) {
+                        val globalStep = clip.startStep + relStep
+                        val lenSteps = (clip.noteLengths[Pair(relStep, note)] ?: 1).coerceAtLeast(1)
+                        val r = (baseNote + rows - 1) - note
+                        if (r in 0 until rows) {
+                            val left = gridLeft + globalStep * cellW - scrollX + 1.5f
+                            val noteW = (lenSteps * cellW - 3f).coerceAtLeast(cellW - 3f)
+                            val right = left + noteW
+                            if (right < gridLeft || left > w) continue
+                            val drawLeft = left.coerceAtLeast(gridLeft)
+                            val top = r * cellH + 2.5f
+                            canvas.drawRoundRect(drawLeft, top, right, top + cellH - 5f, 4f, 4f, paint)
+                            if (isSel && cellW >= 18f && drawLeft + 24f <= right) {
+                                canvas.drawText(noteName(note), (drawLeft + right) / 2f, top + cellH * 0.62f, noteTextPaint)
+                            }
                         }
                     }
                 }
-            }
-        } else {
-            val lane = t.automationLanes[t.activeAutoParam] ?: emptyMap()
-            val pName = AutomationParams.names.getOrElse(t.activeAutoParam) { "Volume" }
-            val labelP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#F59E0B")
-                textSize = 24f
-            }
-            canvas.drawText("Automation: $pName (Tap or drag to draw curve)", 16f, 30f, labelP)
+            } else {
+                val lane = t.automationLanes[t.activeAutoParam] ?: emptyMap()
+                val pName = AutomationParams.names.getOrElse(t.activeAutoParam) { "Volume" }
+                val labelP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.parseColor("#F59E0B")
+                    textSize = 24f
+                }
+                canvas.drawText("Automation: $pName (Tap or drag to draw curve)", 16f, 30f, labelP)
 
-            val sorted = lane.entries.sortedBy { it.key }
-            for (i in sorted.indices) {
-                val (s, v) = sorted[i]
-                val x = gridLeft + (s + 0.5f) * cellW
-                val y = (1f - v) * h
-                canvas.drawCircle(x, y, 10f, autoPaint)
-                if (i > 0) {
-                    val (ps, pv) = sorted[i - 1]
-                    canvas.drawLine(gridLeft + (ps + 0.5f) * cellW, (1f - pv) * h, x, y, autoPaint)
+                val sorted = lane.entries.sortedBy { it.key }
+                for (i in sorted.indices) {
+                    val (s, v) = sorted[i]
+                    val x = gridLeft + (s + 0.5f) * cellW - scrollX
+                    val y = (1f - v) * h
+                    canvas.drawCircle(x, y, 10f, autoPaint)
+                    if (i > 0) {
+                        val (ps, pv) = sorted[i - 1]
+                        canvas.drawLine(gridLeft + (ps + 0.5f) * cellW - scrollX, (1f - pv) * h, x, y, autoPaint)
+                    }
                 }
             }
         }
 
         if (playheadBeat >= 0f) {
-            val stepPos = (playheadBeat / 0.25f) % totalSteps
-            val px = gridLeft + stepPos * cellW
-            canvas.drawLine(px, 0f, px, h, playheadPaint)
+            val px = gridLeft + (playheadBeat / 0.25f) * cellW - scrollX
+            if (px in gridLeft..w) {
+                canvas.drawLine(px, 0f, px, h, playheadPaint)
+            }
+        }
+
+        // Draw fixed Piano key ruler last so notes scrolling left stay cleanly clipped under keys
+        if (!automationMode) {
+            for (r in 0 until rows) {
+                val note = (baseNote + rows - 1) - r
+                val top = r * cellH
+                val isBlack = isBlackKey(note)
+                canvas.drawRect(0f, top, keyRulerWidth - 2f, top + cellH - 1f, if (isBlack) blackKeyPaint else whiteKeyPaint)
+                keyLabelPaint.color = if (isBlack) Color.WHITE else Color.BLACK
+                canvas.drawText(noteName(note), 8f, top + cellH * 0.68f, keyLabelPaint)
+            }
         }
     }
 
+    private fun toggleNoteAt(x: Float, y: Float) {
+        val t = track ?: return
+        val gridLeft = keyRulerWidth
+        if (x < gridLeft) return
+        val cellW = cellWidthPx()
+        val step = (((x - gridLeft) + scrollX) / cellW).toInt().coerceAtLeast(0)
+        val row = ((y / height) * rows).toInt().coerceIn(0, rows - 1)
+        val note = (baseNote + rows - 1) - row
+
+        val currentSel = t.clips.firstOrNull { it.id == selectedClipId }
+        val clickedClip = t.clips.firstOrNull { step >= it.startStep && step < it.startStep + it.lengthSteps }
+
+        if (clickedClip != null && clickedClip.id != currentSel?.id) {
+            selectedClipId = clickedClip.id
+            onClipSelectionChanged?.invoke(clickedClip)
+            invalidate()
+            return
+        }
+
+        onBeforeTouchMutate?.invoke()
+        val targetClip = clickedClip ?: run {
+            val barStart = (step / 16) * 16
+            val newClip = DawClip(System.nanoTime(), barStart, 16)
+            t.clips.add(newClip)
+            selectedClipId = newClip.id
+            onClipSelectionChanged?.invoke(newClip)
+            newClip
+        }
+
+        val relStep = step - targetClip.startStep
+        val existingHit = targetClip.notes.firstOrNull { (ns, nn) ->
+            nn == note && relStep >= ns && relStep < ns + (targetClip.noteLengths[Pair(ns, nn)] ?: 1)
+        }
+        if (existingHit != null) {
+            targetClip.notes.remove(existingHit)
+            targetClip.noteLengths.remove(existingHit)
+        } else {
+            val key = Pair(relStep, note)
+            targetClip.notes.add(key)
+            targetClip.noteLengths[key] = 1
+            AudioEngine.nativePushTrackMidi(t.index, 0x90, note, 105)
+        }
+        onGridChanged?.invoke()
+        invalidate()
+    }
+
+    private val noteGestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+        override fun onDown(e: MotionEvent): Boolean = true
+
+        override fun onSingleTapUp(e: MotionEvent): Boolean {
+            if (!automationMode) {
+                toggleNoteAt(e.x, e.y)
+            }
+            return true
+        }
+
+        override fun onScroll(e1: MotionEvent?, e2: MotionEvent, distanceX: Float, distanceY: Float): Boolean {
+            if (automationMode) return false
+            scrollX = (scrollX + distanceX).coerceAtLeast(0f)
+            invalidate()
+            return true
+        }
+    })
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val t = track ?: return false
-        val gridLeft = if (automationMode) 0f else keyRulerWidth
-        if (event.x < gridLeft) return true
+        if (!automationMode) {
+            return noteGestureDetector.onTouchEvent(event)
+        }
 
-        val gridW = (width - gridLeft).coerceAtLeast(1f)
-        if (event.action == MotionEvent.ACTION_DOWN || (automationMode && event.action == MotionEvent.ACTION_MOVE)) {
-            val step = (((event.x - gridLeft) / gridW) * totalSteps).toInt().coerceIn(0, totalSteps - 1)
+        val cellW = cellWidthPx()
+        if (event.action == MotionEvent.ACTION_DOWN || event.action == MotionEvent.ACTION_MOVE) {
+            val step = ((event.x + scrollX) / cellW).toInt().coerceAtLeast(0)
             if (event.action == MotionEvent.ACTION_DOWN) {
-                if (automationMode) {
-                    onBeforeTouchMutate?.invoke()
-                }
-            }
-            if (automationMode) {
-                val valNorm = (1f - (event.y / height)).coerceIn(0f, 1f)
-                val lane = t.automationLanes.getOrPut(t.activeAutoParam) { mutableMapOf() }
-                lane[step] = valNorm
-            } else {
-                val row = ((event.y / height) * rows).toInt().coerceIn(0, rows - 1)
-                val note = (baseNote + rows - 1) - row
-
-                // Check if user tapped outside the currently selected clip
-                val currentSel = t.clips.firstOrNull { it.id == selectedClipId }
-                val clickedClip = t.clips.firstOrNull { step >= it.startStep && step < it.startStep + it.lengthSteps }
-
-                if (clickedClip != null && clickedClip.id != currentSel?.id) {
-                    // Selection updates to the clip tapped
-                    selectedClipId = clickedClip.id
-                    onClipSelectionChanged?.invoke(clickedClip)
-                    invalidate()
-                    return true
-                }
-
                 onBeforeTouchMutate?.invoke()
-                val targetClip = clickedClip ?: run {
-                    // Tapped outside any clip: create a 1-bar clip at snapped bar and select it
-                    val barStart = (step / 16) * 16
-                    val newClip = DawClip(System.nanoTime(), barStart, 16)
-                    t.clips.add(newClip)
-                    selectedClipId = newClip.id
-                    onClipSelectionChanged?.invoke(newClip)
-                    newClip
-                }
-
-                val relStep = step - targetClip.startStep
-                val key = Pair(relStep, note)
-                if (!targetClip.notes.remove(key)) {
-                    targetClip.notes.add(key)
-                    AudioEngine.nativePushTrackMidi(t.index, 0x90, note, 105)
-                }
             }
+            val valNorm = (1f - (event.y / height)).coerceIn(0f, 1f)
+            val lane = t.automationLanes.getOrPut(t.activeAutoParam) { mutableMapOf() }
+            lane[step] = valNorm
             onGridChanged?.invoke()
             invalidate()
             return true

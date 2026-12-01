@@ -101,7 +101,7 @@ void DoveEngine::setTrackInstrument(int trackIdx, InstrumentType type) {
     if (trackIdx >= 0 && trackIdx < kMaxTracks) mTracks[trackIdx].instrument = type;
 }
 void DoveEngine::setTrackVolume(int trackIdx, float vol) {
-    if (trackIdx >= 0 && trackIdx < kMaxTracks) mTracks[trackIdx].volume = std::clamp(vol, 0.0f, 1.5f);
+    if (trackIdx >= 0 && trackIdx < kMaxTracks) mTracks[trackIdx].volume = std::clamp(vol, 0.0f, 4.0f);
 }
 void DoveEngine::setTrackPan(int trackIdx, float pan) {
     if (trackIdx >= 0 && trackIdx < kMaxTracks) mTracks[trackIdx].pan = std::clamp(pan, -1.0f, 1.0f);
@@ -162,7 +162,7 @@ float DoveEngine::getFxGainReduction(int trackIdx, int slotIdx) const {
     return mTracks[trackIdx].fx[slotIdx].gainReductionDb;
 }
 
-void DoveEngine::setMasterVolume(float vol) { mMasterVolume = std::clamp(vol, 0.0f, 1.5f); }
+void DoveEngine::setMasterVolume(float vol) { mMasterVolume = std::clamp(vol, 0.0f, 4.0f); }
 void DoveEngine::setMasterPan(float pan) { mMasterPan = std::clamp(pan, -1.0f, 1.0f); }
 void DoveEngine::setMasterFxSlot(int slotIdx, FxType type, bool enabled) {
     if (slotIdx < 0 || slotIdx >= 8) return;
@@ -275,7 +275,7 @@ void DoveEngine::evaluateAutomation(int trackIdx, double beat) {
             val = next->value;
         }
         switch (pid) {
-            case 0: track.volume = val * 1.5f; break;
+            case 0: track.volume = val * 3.0f; break;
             case 1: track.pan = val * 2.0f - 1.0f; break;
             case 2: track.synth.cutoff = val; break;
             case 3: track.synth.resonance = val; break;
@@ -390,13 +390,20 @@ oboe::DataCallbackResult DoveEngine::onAudioReady(
         slot.process(mMasterL.data(), mMasterR.data(), frames, mSampleRate);
     }
 
-    float mGainL = mMasterVolume * (1.0f - std::max(0.0f, mMasterPan));
-    float mGainR = mMasterVolume * (1.0f + std::min(0.0f, mMasterPan));
+    float mGainL = mMasterVolume * 1.45f * (1.0f - std::max(0.0f, mMasterPan));
+    float mGainR = mMasterVolume * 1.45f * (1.0f + std::min(0.0f, mMasterPan));
+
+    auto softLimit = [](float x) -> float {
+        float ax = std::fabs(x);
+        if (ax <= 0.78f) return x;
+        float over = 0.78f + 0.215f * std::tanh((ax - 0.78f) * 4.0f);
+        return (x >= 0.0f) ? over : -over;
+    };
 
     auto* out = static_cast<float*>(audioData);
     for (int i = 0; i < frames; ++i) {
-        out[i * 2] = std::tanh(mMasterL[i] * mGainL);
-        out[i * 2 + 1] = std::tanh(mMasterR[i] * mGainR);
+        out[i * 2] = softLimit(mMasterL[i] * mGainL);
+        out[i * 2 + 1] = softLimit(mMasterR[i] * mGainR);
     }
 
     return oboe::DataCallbackResult::Continue;

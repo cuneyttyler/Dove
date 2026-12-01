@@ -75,11 +75,42 @@ class MainActivity : AppCompatActivity() {
     private var audioStatus = "Starting..."
     private var midiStatus = "Waiting MIDI"
 
+    private data class ActiveRecNote(
+        val track: DawTrackState,
+        val clip: DawClip,
+        val relStep: Int,
+        val note: Int,
+        val startBeat: Double
+    )
+    private val activeRecNotes = mutableMapOf<Pair<Int, Int>, ActiveRecNote>()
+    private var recUndoPushed = false
+
     private val uiHandler = Handler(Looper.getMainLooper())
     private val playheadTicker = object : Runnable {
         override fun run() {
             if (isPlaying) {
                 val beat = AudioEngine.nativeGetPlayheadBeat().toFloat()
+                if (isRecording) {
+                    var changed = false
+                    synchronized(activeRecNotes) {
+                        if (activeRecNotes.isNotEmpty()) {
+                            for (rec in activeRecNotes.values) {
+                                val elapsed = ((beat - rec.startBeat) / 0.25).toInt().coerceAtLeast(1)
+                                rec.clip.noteLengths[Pair(rec.relStep, rec.note)] = elapsed
+                                val neededLen = ((rec.relStep + elapsed + 15) / 16) * 16
+                                if (neededLen > rec.clip.lengthSteps) {
+                                    rec.clip.lengthSteps = neededLen
+                                }
+                                changed = true
+                            }
+                        }
+                    }
+                    if (changed) {
+                        arrangementView.tracks = tracks.toList()
+                    }
+                }
+                arrangementView.followPlayhead = true
+                pianoRoll.followPlayhead = true
                 arrangementView.playheadBeat = beat
                 pianoRoll.playheadBeat = beat
             }
@@ -197,8 +228,12 @@ class MainActivity : AppCompatActivity() {
                 if (t != null) {
                     AudioEngine.nativePushTrackMidi(t.index, status, d1, d2)
                     val type = status and 0xF0
-                    if (isRecording && isPlaying && type == 0x90 && d2 > 0) {
-                        recordNoteToTrack(t, d1)
+                    if (isRecording && isPlaying) {
+                        if (type == 0x90 && d2 > 0) {
+                            recordNoteOnToTrack(t, d1)
+                        } else if (type == 0x80 || (type == 0x90 && d2 == 0)) {
+                            recordNoteOffToTrack(t, d1)
+                        }
                     }
                 }
             }
@@ -286,7 +321,7 @@ class MainActivity : AppCompatActivity() {
                     }
                     5 -> showQuantizeDialog(t, clip)
                     2 -> {
-                        copiedClip = DawClip(0L, 0, clip.lengthSteps, clip.notes.toMutableSet())
+                        copiedClip = DawClip(0L, 0, clip.lengthSteps, clip.notes.toMutableSet(), clip.noteLengths.toMutableMap())
                         Toast.makeText(this, "Clip copied", Toast.LENGTH_SHORT).show()
                     }
                     3 -> {
@@ -295,7 +330,8 @@ class MainActivity : AppCompatActivity() {
                             System.nanoTime(),
                             clip.startStep + clip.lengthSteps,
                             clip.lengthSteps,
-                            clip.notes.toMutableSet()
+                            clip.notes.toMutableSet(),
+                            clip.noteLengths.toMutableMap()
                         )
                         t.clips.add(dup)
                         selectedClipId = dup.id
@@ -339,7 +375,7 @@ class MainActivity : AppCompatActivity() {
                     1 -> {
                         copiedClip?.let { src ->
                             pushUndoSnapshot()
-                            val pasted = DawClip(System.nanoTime(), snappedStep, src.lengthSteps, src.notes.toMutableSet())
+                            val pasted = DawClip(System.nanoTime(), snappedStep, src.lengthSteps, src.notes.toMutableSet(), src.noteLengths.toMutableMap())
                             t.clips.add(pasted)
                             selectedClipId = pasted.id
                             syncTrackToEngine(t)
@@ -374,7 +410,7 @@ class MainActivity : AppCompatActivity() {
                     5 -> {
                         pushUndoSnapshot()
                         val targetEnd = (snappedStep + arrangementView.gridStepSize)
-                            .coerceIn(arrangementView.rangeStartStep + 4, 256)
+                            .coerceAtLeast(arrangementView.rangeStartStep + 4)
                         arrangementView.rangeEndStep = targetEnd
                         AudioEngine.nativeSetLoop(
                             true,
@@ -452,15 +488,20 @@ class MainActivity : AppCompatActivity() {
                     val str = strVals[strSpin.selectedItemPosition]
                     val sw = swingVals[swingSpin.selectedItemPosition]
                     val quantized = mutableSetOf<Pair<Int, Int>>()
+                    val qLens = mutableMapOf<Pair<Int, Int>, Int>()
                     for ((step, note) in clip.notes) {
                         val snapped = ((step + g / 2) / g) * g
                         val swingShift = if (sw > 0f && (snapped / g) % 2 == 1) (g * sw * 0.5f).toInt() else 0
                         val target = (snapped + swingShift).coerceIn(0, (clip.lengthSteps - 1).coerceAtLeast(0))
                         val finalStep = (step + ((target - step) * str).toInt()).coerceIn(0, (clip.lengthSteps - 1).coerceAtLeast(0))
-                        quantized.add(Pair(finalStep, note))
+                        val newKey = Pair(finalStep, note)
+                        quantized.add(newKey)
+                        qLens[newKey] = clip.noteLengths[Pair(step, note)] ?: 1
                     }
                     clip.notes.clear()
                     clip.notes.addAll(quantized)
+                    clip.noteLengths.clear()
+                    clip.noteLengths.putAll(qLens)
                     syncTrackToEngine(t)
                     arrangementView.tracks = tracks.toList()
                     pianoRoll.invalidate()
@@ -747,7 +788,7 @@ class MainActivity : AppCompatActivity() {
             }
             t.clips.clear()
             for (c in spec.clips) {
-                t.clips.add(DawClip(c.id, c.startStep, c.lengthSteps, c.notes.toMutableSet()))
+                t.clips.add(DawClip(c.id, c.startStep, c.lengthSteps, c.notes.toMutableSet(), c.noteLengths.toMutableMap()))
             }
             AudioEngine.nativeSetTrackVolume(t.index, t.volume)
             AudioEngine.nativeSetTrackPan(t.index, t.pan)
@@ -781,8 +822,8 @@ class MainActivity : AppCompatActivity() {
             syncTrackToEngine(t)
         }
         if (tracks.isEmpty()) loadStarterTemplate()
-        arrangementView.rangeStartStep = proj.rangeStartStep.coerceIn(0, 252)
-        arrangementView.rangeEndStep = proj.rangeEndStep.coerceIn(arrangementView.rangeStartStep + 4, 256)
+        arrangementView.rangeStartStep = proj.rangeStartStep.coerceAtLeast(0)
+        arrangementView.rangeEndStep = proj.rangeEndStep.coerceAtLeast(arrangementView.rangeStartStep + 4)
         AudioEngine.nativeSetLoop(true, arrangementView.rangeStartStep * 0.25, arrangementView.rangeEndStep * 0.25)
         selectedClipId = proj.selectedClipId
         selectTrackByListPos(proj.selectedTrackIdx.coerceIn(0, (tracks.size - 1).coerceAtLeast(0)))
@@ -919,8 +960,8 @@ class MainActivity : AppCompatActivity() {
                         3 -> 0 to 64
                         4 -> 0 to 128
                         else -> {
-                            val sb = (startBarEdit.text.toString().toIntOrNull() ?: 1).coerceIn(1, 16)
-                            val eb = (endBarEdit.text.toString().toIntOrNull() ?: (sb + 4)).coerceIn(sb + 1, 17)
+                            val sb = (startBarEdit.text.toString().toIntOrNull() ?: 1).coerceAtLeast(1)
+                            val eb = (endBarEdit.text.toString().toIntOrNull() ?: (sb + 4)).coerceAtLeast(sb + 1)
                             ((sb - 1) * 16) to ((eb - 1) * 16)
                         }
                     }
@@ -980,25 +1021,78 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun recordNoteToTrack(t: DawTrackState, note: Int) {
-        val beat = AudioEngine.nativeGetPlayheadBeat()
-        val globalStep = ((beat / 0.25).toInt()) % 64
-        val targetClip = t.clips.firstOrNull { globalStep >= it.startStep && globalStep < it.startStep + it.lengthSteps }
-            ?: DawClip(System.nanoTime(), (globalStep / 16) * 16, 16).also { t.clips.add(it) }
-        targetClip.notes.add(Pair(globalStep - targetClip.startStep, note))
+    private fun recordNoteOnToTrack(t: DawTrackState, note: Int) {
+        val beat = AudioEngine.nativeGetPlayheadBeat().coerceAtLeast(0.0)
+        val globalStep = (beat / 0.25).toInt().coerceAtLeast(0)
+        synchronized(activeRecNotes) {
+            val targetClip = t.clips.firstOrNull { globalStep >= it.startStep && globalStep < it.startStep + it.lengthSteps }
+                ?: DawClip(System.nanoTime(), (globalStep / 16) * 16, 16).also { t.clips.add(it) }
+            val relStep = globalStep - targetClip.startStep
+            val key = Pair(relStep, note)
+            targetClip.notes.add(key)
+            targetClip.noteLengths[key] = 1
+            activeRecNotes[Pair(t.index, note)] = ActiveRecNote(t, targetClip, relStep, note, beat)
+        }
         syncTrackToEngine(t)
+        runOnUiThread {
+            if (!recUndoPushed) {
+                recUndoPushed = true
+                pushUndoSnapshot()
+            }
+            pianoRoll.invalidate()
+            arrangementView.tracks = tracks.toList()
+        }
+    }
+
+    private fun recordNoteOffToTrack(t: DawTrackState, note: Int) {
+        val rec = synchronized(activeRecNotes) {
+            activeRecNotes.remove(Pair(t.index, note))
+        } ?: return
+        val curBeat = AudioEngine.nativeGetPlayheadBeat().coerceAtLeast(rec.startBeat)
+        val elapsedSteps = ((curBeat - rec.startBeat) / 0.25).toInt().coerceAtLeast(1)
+        synchronized(activeRecNotes) {
+            rec.clip.noteLengths[Pair(rec.relStep, rec.note)] = elapsedSteps
+            val neededLen = ((rec.relStep + elapsedSteps + 15) / 16) * 16
+            if (neededLen > rec.clip.lengthSteps) {
+                rec.clip.lengthSteps = neededLen
+            }
+        }
+        syncTrackToEngine(rec.track)
         runOnUiThread {
             pianoRoll.invalidate()
             arrangementView.tracks = tracks.toList()
         }
     }
 
+    private fun finalizeAllActiveRecNotes() {
+        val pending = synchronized(activeRecNotes) {
+            val list = activeRecNotes.values.toList()
+            activeRecNotes.clear()
+            list
+        }
+        if (pending.isEmpty()) return
+        val curBeat = AudioEngine.nativeGetPlayheadBeat()
+        val touched = mutableSetOf<DawTrackState>()
+        for (rec in pending) {
+            val elapsed = ((curBeat - rec.startBeat).coerceAtLeast(0.0) / 0.25).toInt().coerceAtLeast(1)
+            rec.clip.noteLengths[Pair(rec.relStep, rec.note)] = elapsed
+            val neededLen = ((rec.relStep + elapsed + 15) / 16) * 16
+            if (neededLen > rec.clip.lengthSteps) {
+                rec.clip.lengthSteps = neededLen
+            }
+            touched.add(rec.track)
+        }
+        for (trk in touched) syncTrackToEngine(trk)
+        pianoRoll.invalidate()
+        arrangementView.tracks = tracks.toList()
+    }
+
     private fun handleIncomingNote(note: Int, velocity: Int, isOn: Boolean) {
         val t = tracks.getOrNull(selectedTrackIdx) ?: return
         val status = if (isOn) 0x90 else 0x80
         AudioEngine.nativePushTrackMidi(t.index, status, note, velocity)
-        if (isRecording && isPlaying && isOn) {
-            recordNoteToTrack(t, note)
+        if (isRecording && isPlaying) {
+            if (isOn) recordNoteOnToTrack(t, note) else recordNoteOffToTrack(t, note)
         }
     }
 
@@ -1037,13 +1131,26 @@ class MainActivity : AppCompatActivity() {
 
         btnPlay.setOnClickListener {
             isPlaying = !isPlaying
+            if (!isPlaying && isRecording) {
+                finalizeAllActiveRecNotes()
+            }
+            arrangementView.followPlayhead = isPlaying
+            pianoRoll.followPlayhead = isPlaying
             AudioEngine.nativeSetPlaying(isPlaying)
             btnPlay.setImageResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
         }
 
         btnStop.setOnClickListener {
+            finalizeAllActiveRecNotes()
             isPlaying = false
             isRecording = false
+            arrangementView.followPlayhead = false
+            pianoRoll.followPlayhead = false
+            AudioEngine.nativeSetLoop(
+                true,
+                arrangementView.rangeStartStep * 0.25,
+                arrangementView.rangeEndStep * 0.25
+            )
             AudioEngine.nativeSetPlaying(false)
             AudioEngine.nativeSetRecording(false)
             AudioEngine.nativeSetPlayheadBeat(0.0)
@@ -1059,10 +1166,23 @@ class MainActivity : AppCompatActivity() {
             btnRec.setBackgroundColor(
                 if (isRecording) Color.parseColor("#7F1D1D") else Color.parseColor("#1E293B")
             )
-            if (isRecording && !isPlaying) {
-                isPlaying = true
-                AudioEngine.nativeSetPlaying(true)
-                btnPlay.setImageResource(R.drawable.ic_pause)
+            if (isRecording) {
+                recUndoPushed = false
+                AudioEngine.nativeSetLoop(false, 0.0, 0.0)
+                if (!isPlaying) {
+                    isPlaying = true
+                    arrangementView.followPlayhead = true
+                    pianoRoll.followPlayhead = true
+                    AudioEngine.nativeSetPlaying(true)
+                    btnPlay.setImageResource(R.drawable.ic_pause)
+                }
+            } else {
+                finalizeAllActiveRecNotes()
+                AudioEngine.nativeSetLoop(
+                    true,
+                    arrangementView.rangeStartStep * 0.25,
+                    arrangementView.rangeEndStep * 0.25
+                )
             }
         }
 
@@ -1527,8 +1647,8 @@ class MainActivity : AppCompatActivity() {
             }
         }
         val masterVolBar = SeekBar(this).apply {
-            max = 150
-            progress = (masterVolume * 100).toInt()
+            max = 300
+            progress = (masterVolume * 100).toInt().coerceIn(0, 300)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
@@ -1740,8 +1860,8 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             val volBar = SeekBar(this).apply {
-                max = 150
-                progress = (t.volume * 100).toInt()
+                max = 300
+                progress = (t.volume * 100).toInt().coerceIn(0, 300)
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                     override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
@@ -1813,8 +1933,10 @@ class MainActivity : AppCompatActivity() {
         for (clip in t.clips) {
             for ((relStep, note) in clip.notes) {
                 val beat = (clip.startStep + relStep) * 0.25
+                val lenSteps = (clip.noteLengths[Pair(relStep, note)] ?: 1).coerceAtLeast(1)
+                val durBeats = (lenSteps * 0.25 - 0.03).coerceAtLeast(0.18)
                 AudioEngine.nativeAddTrackEvent(t.index, beat, 0x90, note, 105)
-                AudioEngine.nativeAddTrackEvent(t.index, beat + 0.22, 0x80, note, 0)
+                AudioEngine.nativeAddTrackEvent(t.index, beat + durBeats, 0x80, note, 0)
             }
         }
         AudioEngine.nativeClearTrackAutomation(t.index)
