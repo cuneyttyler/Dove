@@ -47,6 +47,11 @@ object ProjectManager {
 
     private fun autosaveFile(context: Context): File = File(getProjectsDir(context), "autosave_checkpoint.dove")
 
+    fun autosaveLastModified(context: Context): Long {
+        val f = autosaveFile(context)
+        return if (f.exists()) f.lastModified() else 0L
+    }
+
     fun loadAutosaveCheckpoint(context: Context): LoadedProject? {
         val f = autosaveFile(context)
         if (f.exists()) {

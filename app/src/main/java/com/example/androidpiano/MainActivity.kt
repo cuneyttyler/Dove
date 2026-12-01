@@ -72,6 +72,7 @@ class MainActivity : AppCompatActivity() {
     private var currentProjectName = "Untitled"
     private var hasExistingProject = false
     private var startupChoicePending = false
+    private var sessionDirty = false
     private var currentWorkspaceTab = 0
     private var workspaceTabBeforeAuto = 0
     private var currentAutoParamIds: List<Int> = listOf(0, 1)
@@ -155,6 +156,7 @@ class MainActivity : AppCompatActivity() {
     private val debouncedAutosaveRunnable = Runnable { triggerAutosave() }
 
     private fun scheduleAutoSave(delayMs: Long = 250L) {
+        if (!startupChoicePending && !isRestoringState) sessionDirty = true
         uiHandler.removeCallbacks(debouncedAutosaveRunnable)
         if (delayMs <= 0L) {
             triggerAutosave()
@@ -708,9 +710,11 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    private fun triggerAutosave() {
+    private fun triggerAutosave(fromLifecyclePause: Boolean = false) {
         uiHandler.removeCallbacks(debouncedAutosaveRunnable)
         if (startupChoicePending || isRestoringState || tracks.isEmpty()) return
+        if (fromLifecyclePause && !sessionDirty) return
+        sessionDirty = true
         ProjectManager.saveAutosaveCheckpoint(
             context = this,
             name = currentProjectName,
@@ -747,18 +751,20 @@ class MainActivity : AppCompatActivity() {
 
     private fun loadStarterTemplate() {
         clearAllTracks()
-        addTrackFromCatalog(InstrumentCatalog.items[0], autoSelect = true)
-        addTrackFromCatalog(InstrumentCatalog.items[1], autoSelect = false)
-        addTrackFromCatalog(InstrumentCatalog.items[2], autoSelect = false)
+        addTrackFromCatalog(InstrumentCatalog.items[0], autoSelect = true, recordUndo = false)
+        addTrackFromCatalog(InstrumentCatalog.items[1], autoSelect = false, recordUndo = false)
+        addTrackFromCatalog(InstrumentCatalog.items[2], autoSelect = false, recordUndo = false)
         currentProjectName = "Starter_Project"
         hasExistingProject = false
+        sessionDirty = false
     }
 
     private fun loadEmptyProject() {
         clearAllTracks()
-        addTrackFromCatalog(InstrumentCatalog.items[0], autoSelect = true)
+        addTrackFromCatalog(InstrumentCatalog.items[0], autoSelect = true, recordUndo = false)
         currentProjectName = "Untitled"
         hasExistingProject = false
+        sessionDirty = false
     }
 
     private fun clearAllTracks() {
@@ -769,6 +775,32 @@ class MainActivity : AppCompatActivity() {
         tracks.clear()
         selectedTrackIdx = 0
         selectedClipId = null
+    }
+
+    private fun isBlankDefaultProject(proj: ProjectManager.LoadedProject): Boolean {
+        val unnamed = proj.name == "Untitled" || proj.name == "Starter_Project"
+        if (!unnamed) return false
+        if (proj.bpm != 120f || proj.masterFx.isNotEmpty() || kotlin.math.abs(proj.masterVolume - 1.0f) > 0.01f) {
+            return false
+        }
+        return proj.trackSpecs.all { t ->
+            t.fx.isEmpty() && t.automationLanes.isEmpty() && t.clips.all { it.notes.isEmpty() }
+        }
+    }
+
+    private fun resolveLastSessionProject(recent: List<File>): ProjectManager.LoadedProject? {
+        val rawCheckpoint = ProjectManager.loadAutosaveCheckpoint(this)?.takeIf { it.trackSpecs.isNotEmpty() }
+        val latestRecentFile = recent.firstOrNull()
+        val latestRecent = latestRecentFile?.let { ProjectManager.loadProjectFromFile(it) }?.takeIf { it.trackSpecs.isNotEmpty() }
+        return if (rawCheckpoint != null && !isBlankDefaultProject(rawCheckpoint)) {
+            if (latestRecent != null && (latestRecentFile?.lastModified() ?: 0L) > ProjectManager.autosaveLastModified(this) + 1000L) {
+                latestRecent
+            } else {
+                rawCheckpoint
+            }
+        } else {
+            latestRecent ?: rawCheckpoint
+        }
     }
 
     private fun showStartupProjectDialog(isInitialLaunch: Boolean = false) {
@@ -791,10 +823,7 @@ class MainActivity : AppCompatActivity() {
             .create()
 
         dlg.setOnCancelListener {
-            if (startupChoicePending) {
-                startupChoicePending = false
-                triggerAutosave()
-            }
+            startupChoicePending = false
         }
 
         layout.addView(styledDialogBtn("New Project (Grand + Synth + Drums)", "#0284C7") {
@@ -809,22 +838,20 @@ class MainActivity : AppCompatActivity() {
                     arrangementView.rangeEndStep * 0.25
                 )
             }
-            triggerAutosave()
             dlg.dismiss()
         })
         layout.addView(styledDialogBtn("New Empty Project", "#1E293B") {
             startupChoicePending = false
             loadEmptyProject()
-            triggerAutosave()
             dlg.dismiss()
         })
-        val lastCheckpoint = ProjectManager.loadAutosaveCheckpoint(this)?.takeIf { it.trackSpecs.isNotEmpty() }
-        if (lastCheckpoint != null) {
-            layout.addView(styledDialogBtn("Continue Last Session (${lastCheckpoint.name})", "#0F766E") {
+        val lastSession = resolveLastSessionProject(recent)
+        if (lastSession != null) {
+            layout.addView(styledDialogBtn("Continue Last Session (${lastSession.name})", "#0F766E") {
                 startupChoicePending = false
-                val exists = File(ProjectManager.getProjectsDir(this), "${lastCheckpoint.name}.dove").exists()
-                applyLoadedProject(lastCheckpoint, fromSavedFile = exists)
-                triggerAutosave()
+                val safeFile = "${lastSession.name.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "Untitled" }}.dove"
+                val exists = File(ProjectManager.getProjectsDir(this), safeFile).exists()
+                applyLoadedProject(lastSession, fromSavedFile = exists)
                 dlg.dismiss()
             })
         }
@@ -846,7 +873,6 @@ class MainActivity : AppCompatActivity() {
                     startupChoicePending = false
                     ProjectManager.loadProjectFromFile(f)?.let {
                         applyLoadedProject(it)
-                        triggerAutosave()
                     }
                     dlg.dismiss()
                 })
@@ -3209,7 +3235,7 @@ class MainActivity : AppCompatActivity() {
         super.onPause()
         uiHandler.removeCallbacks(playheadTicker)
         uiHandler.removeCallbacks(debouncedAutosaveRunnable)
-        triggerAutosave()
+        triggerAutosave(fromLifecyclePause = true)
         midiInputManager.stop()
         AudioEngine.nativeStop()
     }
