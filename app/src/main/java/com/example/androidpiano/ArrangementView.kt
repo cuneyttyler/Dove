@@ -67,6 +67,7 @@ class ArrangementView @JvmOverloads constructor(
     var onClipLongPressed: ((trackPos: Int, clip: DawClip, touchX: Float, touchY: Float) -> Unit)? = null
     var onEmptyLongPressed: ((trackPos: Int, snappedStep: Int, touchX: Float, touchY: Float) -> Unit)? = null
     var onRangeChanged: ((startStep: Int, endStep: Int) -> Unit)? = null
+    var onPlayheadSeek: ((beat: Float) -> Unit)? = null
     var onClipsModified: ((touchedTrackIndices: Set<Int>) -> Unit)? = null
     var onBeforeMutate: (() -> Unit)? = null
 
@@ -80,6 +81,9 @@ class ArrangementView @JvmOverloads constructor(
     private var prevTwoFingerY = 0f
     private var isTwoFingerPanning = false
     private var draggingRangeMarker = 0 // 0=none, 1=start, 2=end
+    private var headerTouchActive = false
+    private var headerDownX = 0f
+    private var didDragRangeMarker = false
 
     private enum class ClipDragMode { NONE, MOVE, RESIZE_START, RESIZE_END }
     private data class ClipDragSnapshot(
@@ -98,6 +102,9 @@ class ArrangementView @JvmOverloads constructor(
     private var clipDragDownY = 0f
     private var clipDragDownStep = 0
     private var clipDragSnapshots: List<ClipDragSnapshot> = emptyList()
+    private var touchDownX = 0f
+    private var touchDownY = 0f
+    private var touchMovedPastSlop = false
     private val clipHandlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
 
     private val bgPaint = Paint().apply { color = Color.parseColor("#0B0E14") }
@@ -218,7 +225,7 @@ class ArrangementView @JvmOverloads constructor(
         }
 
         override fun onLongPress(e: MotionEvent) {
-            if (isTwoFingerPanning || activeClipDragMode != ClipDragMode.NONE || e.y < headerH) return
+            if (isTwoFingerPanning || activeClipDragMode != ClipDragMode.NONE || headerTouchActive || touchMovedPastSlop || e.y < headerH) return
             val trackPos = trackAtY(e.y)
             if (trackPos !in tracks.indices) return
             val step = stepAtX(e.x)
@@ -337,6 +344,7 @@ class ArrangementView @JvmOverloads constructor(
         val px = (playheadBeat / 4f) * barWidthPx - scrollX
         if (px in 0f..w) {
             canvas.drawLine(px, 0f, px, h, playheadPaint)
+            canvas.drawRect(px - 6f, 0f, px + 6f, 10f, playheadPaint)
         }
     }
 
@@ -372,6 +380,8 @@ class ArrangementView @JvmOverloads constructor(
 
         if (event.pointerCount >= 2) {
             draggingRangeMarker = 0
+            headerTouchActive = false
+            didDragRangeMarker = false
             activeClipDragMode = ClipDragMode.NONE
             candClipDragMode = ClipDragMode.NONE
             val midX = (event.getX(0) + event.getX(1)) * 0.5f
@@ -397,21 +407,25 @@ class ArrangementView @JvmOverloads constructor(
                 activeClipDragMode = ClipDragMode.NONE
                 candClipDragMode = ClipDragMode.NONE
                 candDragClip = null
+                touchDownX = event.x
+                touchDownY = event.y
+                touchMovedPastSlop = false
+                gestureDetector.setIsLongpressEnabled(true)
                 if (event.y <= headerH + 14f) {
                     val sX = rangeStartStep * stepW - scrollX
                     val eX = rangeEndStep * stepW - scrollX
-                    val dStart = kotlin.math.abs(event.x - sX)
-                    val dEnd = kotlin.math.abs(event.x - eX)
-                    draggingRangeMarker = if (dStart <= dEnd) 1 else 2
-                    onBeforeMutate?.invoke()
-                    val step = beatSnappedStepAtX(event.x)
-                    if (draggingRangeMarker == 1) {
-                        rangeStartStep = step.coerceIn(0, rangeEndStep - 4)
-                    } else {
-                        rangeEndStep = step.coerceAtLeast(rangeStartStep + 4)
+                    val hitStart = event.x in (sX - 18f)..(sX + 36f)
+                    val hitEnd = event.x in (eX - 36f)..(eX + 18f)
+                    draggingRangeMarker = when {
+                        hitStart && hitEnd -> if (kotlin.math.abs(event.x - sX) <= kotlin.math.abs(event.x - eX)) 1 else 2
+                        hitStart -> 1
+                        hitEnd -> 2
+                        else -> 0
                     }
+                    headerTouchActive = true
+                    headerDownX = event.x
+                    didDragRangeMarker = false
                     parent?.requestDisallowInterceptTouchEvent(true)
-                    invalidate()
                     return true
                 }
                 val hit = findClipHitWithEdge(event.x, event.y)
@@ -428,14 +442,26 @@ class ArrangementView @JvmOverloads constructor(
                 }
             }
             MotionEvent.ACTION_MOVE -> {
-                if (draggingRangeMarker != 0) {
-                    val step = beatSnappedStepAtX(event.x)
-                    if (draggingRangeMarker == 1) {
-                        rangeStartStep = step.coerceIn(0, rangeEndStep - 4)
-                    } else {
-                        rangeEndStep = step.coerceAtLeast(rangeStartStep + 4)
+                if (kotlin.math.hypot(event.x - touchDownX, event.y - touchDownY) > 8f) {
+                    touchMovedPastSlop = true
+                    gestureDetector.setIsLongpressEnabled(false)
+                }
+                if (headerTouchActive) {
+                    if (draggingRangeMarker != 0) {
+                        if (!didDragRangeMarker && kotlin.math.abs(event.x - headerDownX) > 8f) {
+                            didDragRangeMarker = true
+                            onBeforeMutate?.invoke()
+                        }
+                        if (didDragRangeMarker) {
+                            val step = beatSnappedStepAtX(event.x)
+                            if (draggingRangeMarker == 1) {
+                                rangeStartStep = step.coerceIn(0, rangeEndStep - 4)
+                            } else {
+                                rangeEndStep = step.coerceAtLeast(rangeStartStep + 4)
+                            }
+                            invalidate()
+                        }
                     }
-                    invalidate()
                     return true
                 }
                 val cClip = candDragClip
@@ -507,10 +533,22 @@ class ArrangementView @JvmOverloads constructor(
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 isTwoFingerPanning = false
-                if (draggingRangeMarker != 0) {
+                if (headerTouchActive) {
+                    val wasDrag = didDragRangeMarker
+                    val wasMarker = draggingRangeMarker
+                    headerTouchActive = false
                     draggingRangeMarker = 0
+                    didDragRangeMarker = false
                     parent?.requestDisallowInterceptTouchEvent(false)
-                    onRangeChanged?.invoke(rangeStartStep, rangeEndStep)
+                    if (wasDrag && wasMarker != 0) {
+                        onRangeChanged?.invoke(rangeStartStep, rangeEndStep)
+                    } else if (event.actionMasked == MotionEvent.ACTION_UP) {
+                        val clickedStep = kotlin.math.round((event.x + scrollX) / stepW).toInt().coerceAtLeast(0)
+                        val clickedBeat = clickedStep * 0.25f
+                        playheadBeat = clickedBeat
+                        onPlayheadSeek?.invoke(clickedBeat)
+                    }
+                    invalidate()
                     return true
                 }
                 if (activeClipDragMode != ClipDragMode.NONE) {

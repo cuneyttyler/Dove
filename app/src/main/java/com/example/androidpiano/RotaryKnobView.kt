@@ -69,13 +69,17 @@ class RotaryKnobView @JvmOverloads constructor(
     }
 
     private val arcRect = RectF()
+    private var dragStartX = 0f
     private var dragStartY = 0f
     private var dragStartVal = 0f
     private var dragStartedEmitted = false
+    private var dragMoved = false
 
     private val gestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onLongPress(e: MotionEvent) {
-            onLongTap?.invoke(this@RotaryKnobView)
+            if (!dragMoved && !dragStartedEmitted) {
+                onLongTap?.invoke(this@RotaryKnobView)
+            }
         }
     })
 
@@ -108,29 +112,42 @@ class RotaryKnobView @JvmOverloads constructor(
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        gestureDetector.onTouchEvent(event)
-        when (event.action) {
+        when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 parent?.requestDisallowInterceptTouchEvent(true)
+                dragStartX = event.x
                 dragStartY = event.y
                 dragStartVal = value
                 dragStartedEmitted = false
+                dragMoved = false
+                gestureDetector.setIsLongpressEnabled(true)
+                gestureDetector.onTouchEvent(event)
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
+                if (kotlin.math.abs(event.y - dragStartY) > 6f || kotlin.math.abs(event.x - dragStartX) > 6f) {
+                    dragMoved = true
+                    gestureDetector.setIsLongpressEnabled(false)
+                }
                 val dy = dragStartY - event.y
                 val newVal = (dragStartVal + dy / 180f).coerceIn(0f, 1f)
                 if (newVal != value) {
                     if (!dragStartedEmitted) {
                         dragStartedEmitted = true
+                        dragMoved = true
+                        gestureDetector.setIsLongpressEnabled(false)
                         onDragStart?.invoke()
                     }
                     value = newVal
                     onValueChanged?.invoke(value)
                 }
+                if (!dragMoved && !dragStartedEmitted) {
+                    gestureDetector.onTouchEvent(event)
+                }
                 return true
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                gestureDetector.onTouchEvent(event)
                 parent?.requestDisallowInterceptTouchEvent(false)
             }
         }

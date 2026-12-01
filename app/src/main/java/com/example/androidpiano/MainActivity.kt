@@ -69,6 +69,7 @@ class MainActivity : AppCompatActivity() {
     private var metronomeOn = true
     private var bpm = 120f
     private var currentProjectName = "Untitled"
+    private var hasExistingProject = false
     private var currentWorkspaceTab = 0
     private var workspaceTabBeforeAuto = 0
     private var currentAutoParamIds: List<Int> = listOf(0, 1)
@@ -220,6 +221,15 @@ class MainActivity : AppCompatActivity() {
         pianoRoll.onLongTapMenuRequested = { touchX, touchY, tappedStep ->
             showPianoRollNotesMenu(touchX, touchY, tappedStep)
         }
+        pianoRoll.onPlayheadSeek = { beat ->
+            seekPlayheadToBeat(beat)
+        }
+        pianoRoll.onRangeChanged = { s, e ->
+            arrangementView.rangeStartStep = s
+            arrangementView.rangeEndStep = e
+            AudioEngine.nativeSetLoop(true, s * 0.25, e * 0.25)
+            triggerAutosave()
+        }
 
         pianoKeyboard.onNoteEvent = { note, isOn ->
             handleIncomingNote(note, if (isOn) 105 else 0, isOn)
@@ -257,6 +267,8 @@ class MainActivity : AppCompatActivity() {
         )
 
         loadStarterTemplate()
+        pianoRoll.rangeStartStep = arrangementView.rangeStartStep
+        pianoRoll.rangeEndStep = arrangementView.rangeEndStep
         AudioEngine.nativeSetLoop(
             true,
             arrangementView.rangeStartStep * 0.25,
@@ -288,8 +300,13 @@ class MainActivity : AppCompatActivity() {
 
         arrangementView.onBeforeMutate = { pushUndoSnapshot() }
         arrangementView.onRangeChanged = { s, e ->
+            pianoRoll.rangeStartStep = s
+            pianoRoll.rangeEndStep = e
             AudioEngine.nativeSetLoop(true, s * 0.25, e * 0.25)
             triggerAutosave()
+        }
+        arrangementView.onPlayheadSeek = { beat ->
+            seekPlayheadToBeat(beat)
         }
         arrangementView.onClipsModified = { touchedTrackIndices ->
             for (tIdx in touchedTrackIndices) {
@@ -345,18 +362,24 @@ class MainActivity : AppCompatActivity() {
             }
             val selectedItems = arrangementView.getSelectedClipItems()
             val count = selectedItems.size.coerceAtLeast(1)
+            val targets = if (selectedItems.isNotEmpty()) selectedItems else listOf(trackPos to clip)
+            val mergeRuns = findAdjacentMergeRuns(targets, clip, trackPos)
             val anchor = createMenuAnchor(touchX, touchY)
             val popup = PopupMenu(this, anchor)
             popup.menu.add(0, 1, 1, "Open in Piano Roll")
             popup.menu.add(0, 5, 2, if (count > 1) "Quantize MIDI ($count parts)..." else "Quantize MIDI...")
-            popup.menu.add(0, 2, 3, if (count > 1) "Copy Selected ($count parts)" else "Copy Part")
-            popup.menu.add(0, 3, 4, if (count > 1) "Duplicate Selected ($count parts)" else "Duplicate Part")
-            popup.menu.add(0, 4, 5, if (count > 1) "Delete Selected ($count parts)" else "Delete Part")
-            if (count > 1) popup.menu.add(0, 6, 6, "Clear Selection")
+            if (mergeRuns.isNotEmpty()) {
+                val totalParts = mergeRuns.sumOf { it.second.size }
+                popup.menu.add(0, 8, 3, "Merge Adjacent Parts ($totalParts)")
+            }
+            popup.menu.add(0, 2, 4, if (count > 1) "Copy Selected ($count parts)" else "Copy Part")
+            popup.menu.add(0, 7, 5, if (count > 1) "Cut Selected ($count parts)" else "Cut Part")
+            popup.menu.add(0, 3, 6, if (count > 1) "Duplicate Selected ($count parts)" else "Duplicate Part")
+            popup.menu.add(0, 4, 7, if (count > 1) "Delete Selected ($count parts)" else "Delete Part")
+            if (count > 1) popup.menu.add(0, 6, 8, "Clear Selection")
             popup.setOnDismissListener { (anchor.parent as? android.view.ViewGroup)?.removeView(anchor) }
             popup.setOnMenuItemClickListener { item ->
                 val t = tracks.getOrNull(trackPos) ?: return@setOnMenuItemClickListener true
-                val targets = if (selectedItems.isNotEmpty()) selectedItems else listOf(trackPos to clip)
                 when (item.itemId) {
                     1 -> {
                         pianoRoll.bindTrack(t, clip.id)
@@ -368,18 +391,15 @@ class MainActivity : AppCompatActivity() {
                         }
                         showQuantizeDialog(targetsWithTracks)
                     }
+                    8 -> mergeAdjacentPartRuns(mergeRuns, t)
                     2 -> {
-                        val minTrackPos = targets.minOf { it.first }
-                        val minStep = targets.minOf { it.second.startStep }
-                        copiedClips = targets.map { (pos, cl) ->
-                            Triple(
-                                pos - minTrackPos,
-                                cl.startStep - minStep,
-                                DawClip(0L, 0, cl.lengthSteps, cl.notes.toMutableSet(), cl.noteLengths.toMutableMap())
-                            )
-                        }
-                        copiedClip = DawClip(0L, 0, clip.lengthSteps, clip.notes.toMutableSet(), clip.noteLengths.toMutableMap())
+                        copyClipsToClipboard(targets, clip)
                         Toast.makeText(this, "Copied $count part(s)", Toast.LENGTH_SHORT).show()
+                    }
+                    7 -> {
+                        copyClipsToClipboard(targets, clip)
+                        deleteClipsFromTracks(targets, t)
+                        Toast.makeText(this, "Cut $count part(s)", Toast.LENGTH_SHORT).show()
                     }
                     3 -> {
                         pushUndoSnapshot()
@@ -410,22 +430,7 @@ class MainActivity : AppCompatActivity() {
                         pianoRoll.invalidate()
                         triggerAutosave()
                     }
-                    4 -> {
-                        pushUndoSnapshot()
-                        val delIds = targets.map { it.second.id }.toSet()
-                        val touched = mutableSetOf<DawTrackState>()
-                        for ((pos, _) in targets) {
-                            val trk = tracks.getOrNull(pos) ?: continue
-                            if (trk.clips.removeAll { it.id in delIds }) touched.add(trk)
-                        }
-                        for (trk in touched) syncTrackToEngine(trk)
-                        arrangementView.selectedClipIds.clear()
-                        selectedClipId = t.clips.firstOrNull()?.id
-                        arrangementView.tracks = tracks.toList()
-                        arrangementView.selectedClipId = selectedClipId
-                        pianoRoll.invalidate()
-                        triggerAutosave()
-                    }
+                    4 -> deleteClipsFromTracks(targets, t)
                     6 -> {
                         arrangementView.selectedClipIds.clear()
                         selectedClipId = null
@@ -671,7 +676,8 @@ class MainActivity : AppCompatActivity() {
                 .setPositiveButton("Recover Checkpoint") { _, _ ->
                     val loaded = ProjectManager.loadAutosaveCheckpoint(this)
                     if (loaded != null) {
-                        applyLoadedProject(loaded)
+                        val exists = File(ProjectManager.getProjectsDir(this), "${loaded.name}.dove").exists()
+                        applyLoadedProject(loaded, fromSavedFile = exists)
                     } else {
                         showStartupProjectDialog()
                     }
@@ -694,12 +700,14 @@ class MainActivity : AppCompatActivity() {
         addTrackFromCatalog(InstrumentCatalog.items[1], autoSelect = false)
         addTrackFromCatalog(InstrumentCatalog.items[2], autoSelect = false)
         currentProjectName = "Starter_Project"
+        hasExistingProject = false
     }
 
     private fun loadEmptyProject() {
         clearAllTracks()
         addTrackFromCatalog(InstrumentCatalog.items[0], autoSelect = true)
         currentProjectName = "Untitled"
+        hasExistingProject = false
     }
 
     private fun clearAllTracks() {
@@ -967,11 +975,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun applyLoadedProject(proj: ProjectManager.LoadedProject) {
+    private fun applyLoadedProject(proj: ProjectManager.LoadedProject, fromSavedFile: Boolean = true) {
         isRestoringState = true
         try {
             undoStack.clear()
             redoStack.clear()
+            hasExistingProject = fromSavedFile
             applyProjectInternal(proj, preserveExistingTracks = false, silent = false)
             updateUndoRedoUi()
         } finally {
@@ -1085,6 +1094,8 @@ class MainActivity : AppCompatActivity() {
         if (tracks.isEmpty()) loadStarterTemplate()
         arrangementView.rangeStartStep = proj.rangeStartStep.coerceAtLeast(0)
         arrangementView.rangeEndStep = proj.rangeEndStep.coerceAtLeast(arrangementView.rangeStartStep + 4)
+        pianoRoll.rangeStartStep = arrangementView.rangeStartStep
+        pianoRoll.rangeEndStep = arrangementView.rangeEndStep
         AudioEngine.nativeSetLoop(true, arrangementView.rangeStartStep * 0.25, arrangementView.rangeEndStep * 0.25)
         selectedClipId = proj.selectedClipId
         selectTrackByListPos(proj.selectedTrackIdx.coerceIn(0, (tracks.size - 1).coerceAtLeast(0)))
@@ -1093,7 +1104,27 @@ class MainActivity : AppCompatActivity() {
         if (!silent) Toast.makeText(this, "Loaded ${proj.name}", Toast.LENGTH_SHORT).show()
     }
 
-    private fun showSaveDialog() {
+    private fun saveCurrentProjectDirect() {
+        val file = ProjectManager.saveProject(
+            context = this,
+            name = currentProjectName,
+            bpm = bpm,
+            tracks = tracks,
+            rangeStartStep = arrangementView.rangeStartStep,
+            rangeEndStep = arrangementView.rangeEndStep,
+            selectedTrackIdx = selectedTrackIdx,
+            selectedClipId = selectedClipId,
+            masterVolume = masterVolume,
+            masterPan = 0.0f,
+            masterFxSlots = masterFxSlots,
+            masterFxEnabled = masterFxEnabled,
+            masterFxParams = masterFxParams
+        )
+        hasExistingProject = true
+        Toast.makeText(this, "Saved: ${file.name}", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showSaveAsDialog() {
         val input = EditText(this).apply {
             setText(currentProjectName)
             setTextColor(Color.WHITE)
@@ -1101,12 +1132,11 @@ class MainActivity : AppCompatActivity() {
         }
         showThemedDialog(
             AlertDialog.Builder(this)
-                .setTitle("Save Dove Project")
+                .setTitle("Save Dove Project As")
                 .setView(input)
                 .setPositiveButton("Save") { _, _ ->
                     currentProjectName = input.text.toString().ifBlank { "Untitled" }
-                    val file = ProjectManager.saveProject(this, currentProjectName, bpm, tracks)
-                    Toast.makeText(this, "Saved: ${file.name}", Toast.LENGTH_SHORT).show()
+                    saveCurrentProjectDirect()
                 }
                 .setNegativeButton("Cancel", null)
         )
@@ -1402,12 +1432,14 @@ class MainActivity : AppCompatActivity() {
             val popup = PopupMenu(this, anchor)
             popup.menu.add(0, 1, 1, "New Project...")
             popup.menu.add(0, 2, 2, "Save Project")
-            popup.menu.add(0, 3, 3, "Open Project...")
-            popup.menu.add(0, 4, 4, "Export Audio (WAV)...")
+            popup.menu.add(0, 5, 3, "Save As...")
+            popup.menu.add(0, 3, 4, "Open Project...")
+            popup.menu.add(0, 4, 5, "Export Audio (WAV)...")
             popup.setOnMenuItemClickListener { item ->
                 when (item.itemId) {
                     1 -> showStartupProjectDialog()
-                    2 -> showSaveDialog()
+                    2 -> if (hasExistingProject) saveCurrentProjectDirect() else showSaveAsDialog()
+                    5 -> showSaveAsDialog()
                     3 -> showOpenProjectDialog()
                     4 -> showExportDialog()
                 }
@@ -1448,7 +1480,7 @@ class MainActivity : AppCompatActivity() {
             AudioEngine.nativeSetRecording(false)
             AudioEngine.nativeSetPlayheadBeat(0.0)
             arrangementView.playheadBeat = 0f
-            pianoRoll.playheadBeat = -1f
+            pianoRoll.playheadBeat = 0f
             btnPlay.setImageResource(R.drawable.ic_play)
             btnRec.setBackgroundColor(Color.parseColor("#1E293B"))
         }
@@ -1764,6 +1796,140 @@ class MainActivity : AppCompatActivity() {
         rebuildTrackList()
     }
 
+    private fun seekPlayheadToBeat(beat: Float) {
+        val clamped = beat.coerceAtLeast(0f)
+        AudioEngine.nativeSetPlayheadBeat(clamped.toDouble())
+        arrangementView.playheadBeat = clamped
+        pianoRoll.playheadBeat = clamped
+    }
+
+    private fun copyClipsToClipboard(targets: List<Pair<Int, DawClip>>, fallbackClip: DawClip) {
+        val minTrackPos = targets.minOf { it.first }
+        val minStep = targets.minOf { it.second.startStep }
+        copiedClips = targets.map { (pos, cl) ->
+            Triple(
+                pos - minTrackPos,
+                cl.startStep - minStep,
+                DawClip(0L, 0, cl.lengthSteps, cl.notes.toMutableSet(), cl.noteLengths.toMutableMap())
+            )
+        }
+        copiedClip = DawClip(0L, 0, fallbackClip.lengthSteps, fallbackClip.notes.toMutableSet(), fallbackClip.noteLengths.toMutableMap())
+    }
+
+    private fun deleteClipsFromTracks(targets: List<Pair<Int, DawClip>>, fallbackTrack: DawTrackState) {
+        pushUndoSnapshot()
+        val delIds = targets.map { it.second.id }.toSet()
+        val touched = mutableSetOf<DawTrackState>()
+        for ((pos, _) in targets) {
+            val trk = tracks.getOrNull(pos) ?: continue
+            if (trk.clips.removeAll { it.id in delIds }) touched.add(trk)
+        }
+        for (trk in touched) syncTrackToEngine(trk)
+        arrangementView.selectedClipIds.clear()
+        selectedClipId = fallbackTrack.clips.firstOrNull()?.id
+        arrangementView.tracks = tracks.toList()
+        arrangementView.selectedClipId = selectedClipId
+        pianoRoll.invalidate()
+        triggerAutosave()
+    }
+
+    private fun findAdjacentMergeRuns(
+        targets: List<Pair<Int, DawClip>>,
+        longPressedClip: DawClip,
+        longPressedTrackPos: Int
+    ): List<Pair<Int, List<DawClip>>> {
+        val out = mutableListOf<Pair<Int, List<DawClip>>>()
+        if (targets.size >= 2) {
+            val byTrack = targets.groupBy({ it.first }, { it.second })
+            for ((pos, clips) in byTrack) {
+                val sorted = clips.distinctBy { it.id }.sortedBy { it.startStep }
+                if (sorted.size < 2) continue
+                var curRun = mutableListOf(sorted[0])
+                var curMaxEnd = sorted[0].startStep + sorted[0].lengthSteps
+                for (i in 1 until sorted.size) {
+                    val c = sorted[i]
+                    if (c.startStep <= curMaxEnd) {
+                        curRun.add(c)
+                        curMaxEnd = maxOf(curMaxEnd, c.startStep + c.lengthSteps)
+                    } else {
+                        if (curRun.size >= 2) out.add(pos to curRun)
+                        curRun = mutableListOf(c)
+                        curMaxEnd = c.startStep + c.lengthSteps
+                    }
+                }
+                if (curRun.size >= 2) out.add(pos to curRun)
+            }
+        } else {
+            val t = tracks.getOrNull(longPressedTrackPos) ?: return emptyList()
+            val sorted = t.clips.sortedBy { it.startStep }
+            val runs = mutableListOf<MutableList<DawClip>>()
+            var curMaxEnd = -1
+            for (c in sorted) {
+                val cur = runs.lastOrNull()
+                if (cur == null || c.startStep > curMaxEnd) {
+                    runs.add(mutableListOf(c))
+                    curMaxEnd = c.startStep + c.lengthSteps
+                } else {
+                    cur.add(c)
+                    curMaxEnd = maxOf(curMaxEnd, c.startStep + c.lengthSteps)
+                }
+            }
+            val cluster = runs.firstOrNull { grp -> grp.any { it.id == longPressedClip.id } }
+            if (cluster != null && cluster.size >= 2) {
+                out.add(longPressedTrackPos to cluster)
+            }
+        }
+        return out
+    }
+
+    private fun mergeAdjacentPartRuns(runs: List<Pair<Int, List<DawClip>>>, primaryTrack: DawTrackState) {
+        if (runs.isEmpty()) return
+        pushUndoSnapshot()
+        val newSelectedIds = mutableListOf<Long>()
+        val touched = mutableSetOf<DawTrackState>()
+        for ((pos, group) in runs) {
+            val trk = tracks.getOrNull(pos) ?: continue
+            val mergedStart = group.minOf { it.startStep }
+            val mergedEnd = group.maxOf { it.startStep + it.lengthSteps }
+            val mergedLen = (mergedEnd - mergedStart).coerceAtLeast(1)
+            val newNotes = mutableSetOf<Pair<Int, Int>>()
+            val newLens = mutableMapOf<Pair<Int, Int>, Int>()
+            for (c in group) {
+                for ((relStep, midi) in c.notes) {
+                    val newRel = (c.startStep + relStep) - mergedStart
+                    if (newRel >= 0) {
+                        val key = Pair(newRel, midi)
+                        val len = (c.noteLengths[Pair(relStep, midi)] ?: 1).coerceAtLeast(1)
+                        newNotes.add(key)
+                        newLens[key] = maxOf(newLens[key] ?: 0, len)
+                    }
+                }
+            }
+            val removeIds = group.map { it.id }.toSet()
+            trk.clips.removeAll { it.id in removeIds }
+            val merged = DawClip(System.nanoTime(), mergedStart, mergedLen, newNotes, newLens)
+            trk.clips.add(merged)
+            newSelectedIds.add(merged.id)
+            touched.add(trk)
+        }
+        for (trk in touched) syncTrackToEngine(trk)
+        arrangementView.tracks = tracks.toList()
+        arrangementView.selectedClipIds.clear()
+        arrangementView.selectedClipIds.addAll(newSelectedIds)
+        selectedClipId = newSelectedIds.lastOrNull()
+        arrangementView.selectedClipId = selectedClipId
+        pianoRoll.bindTrack(primaryTrack, selectedClipId)
+        triggerAutosave()
+        Toast.makeText(this, "Merged adjacent parts", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun copyNotesToClipboard(selItems: List<Triple<DawClip, Pair<Int, Int>, Int>>) {
+        val minAbs = selItems.minOf { (c, k, _) -> c.startStep + k.first }
+        copiedNotes = selItems.map { (c, k, len) ->
+            Triple((c.startStep + k.first) - minAbs, k.second, len)
+        }
+    }
+
     private fun showPianoRollNotesMenu(touchX: Float, touchY: Float, tappedStep: Int) {
         val t = tracks.getOrNull(selectedTrackIdx) ?: return
         val selItems = pianoRoll.getSelectedNoteItems()
@@ -1772,24 +1938,27 @@ class MainActivity : AppCompatActivity() {
 
         if (selItems.isNotEmpty()) {
             popup.menu.add(0, 1, 1, "Copy Selected (${selItems.size})")
-            popup.menu.add(0, 2, 2, "Duplicate Selected")
-            popup.menu.add(0, 4, 4, "Delete Selected")
-            popup.menu.add(0, 6, 6, "Clear Selection")
+            popup.menu.add(0, 7, 2, "Cut Selected (${selItems.size})")
+            popup.menu.add(0, 2, 3, "Duplicate Selected")
+            popup.menu.add(0, 4, 5, "Delete Selected")
+            popup.menu.add(0, 6, 7, "Clear Selection")
         }
         if (copiedNotes.isNotEmpty()) {
-            popup.menu.add(0, 3, 3, "Paste Notes (${copiedNotes.size})")
+            popup.menu.add(0, 3, 4, "Paste Notes (${copiedNotes.size})")
         }
-        popup.menu.add(0, 5, 5, "Select All in Clip")
+        popup.menu.add(0, 5, 6, "Select All in Clip")
 
         popup.setOnDismissListener { (anchor.parent as? android.view.ViewGroup)?.removeView(anchor) }
         popup.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 1 -> {
-                    val minAbs = selItems.minOf { (c, k, _) -> c.startStep + k.first }
-                    copiedNotes = selItems.map { (c, k, len) ->
-                        Triple((c.startStep + k.first) - minAbs, k.second, len)
-                    }
+                    copyNotesToClipboard(selItems)
                     Toast.makeText(this, "Copied ${copiedNotes.size} notes", Toast.LENGTH_SHORT).show()
+                }
+                7 -> {
+                    copyNotesToClipboard(selItems)
+                    pianoRoll.deleteSelectedNotes()
+                    Toast.makeText(this, "Cut ${copiedNotes.size} notes", Toast.LENGTH_SHORT).show()
                 }
                 2 -> {
                     if (selItems.isNotEmpty()) {
@@ -1870,13 +2039,34 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun attachSliderLongTap(sb: SeekBar, t: DawTrackState, paramId: Int, label: String) {
+        var downX = 0f
+        var downY = 0f
+        var downProgress = sb.progress
+        var moved = false
         val detector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onLongPress(e: MotionEvent) {
-                showSetAutomationMenu(sb, t, paramId, label)
+                if (!moved && sb.progress == downProgress) {
+                    showSetAutomationMenu(sb, t, paramId, label)
+                }
             }
         })
-        sb.setOnTouchListener { v, ev ->
-            detector.onTouchEvent(ev)
+        sb.setOnTouchListener { _, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = ev.x
+                    downY = ev.y
+                    downProgress = sb.progress
+                    moved = false
+                    detector.setIsLongpressEnabled(true)
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (kotlin.math.abs(ev.x - downX) > 8f || kotlin.math.abs(ev.y - downY) > 8f || sb.progress != downProgress) {
+                        moved = true
+                        detector.setIsLongpressEnabled(false)
+                    }
+                }
+            }
+            if (!moved) detector.onTouchEvent(ev)
             false
         }
     }

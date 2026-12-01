@@ -71,10 +71,31 @@ object ProjectManager {
         saveProjectToFile(autosaveFile(context), name, bpm, tracks)
     }
 
-    fun saveProject(context: Context, name: String, bpm: Float, tracks: List<DawTrackState>): File {
+    fun saveProject(
+        context: Context,
+        name: String,
+        bpm: Float,
+        tracks: List<DawTrackState>,
+        rangeStartStep: Int = 0,
+        rangeEndStep: Int = 64,
+        selectedTrackIdx: Int = 0,
+        selectedClipId: Long? = null,
+        masterVolume: Float = 1.0f,
+        masterPan: Float = 0.0f,
+        masterFxSlots: Array<DawFx>? = null,
+        masterFxEnabled: BooleanArray? = null,
+        masterFxParams: Array<FloatArray>? = null
+    ): File {
         val safeName = name.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "Untitled" }
         val file = File(getProjectsDir(context), "$safeName.dove")
-        return saveProjectToFile(file, safeName, bpm, tracks)
+        file.writeText(
+            serializeProjectJson(
+                safeName, bpm, tracks, rangeStartStep, rangeEndStep,
+                selectedTrackIdx, selectedClipId, masterVolume, masterPan,
+                masterFxSlots, masterFxEnabled, masterFxParams
+            )
+        )
+        return file
     }
 
     fun serializeProjectJson(

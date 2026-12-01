@@ -20,6 +20,13 @@ class PianoRollView @JvmOverloads constructor(
     var onBeforeTouchMutate: (() -> Unit)? = null
     var onClipSelectionChanged: ((DawClip?) -> Unit)? = null
     var onLongTapMenuRequested: ((viewX: Float, viewY: Float, tappedStep: Int) -> Unit)? = null
+    var onPlayheadSeek: ((beat: Float) -> Unit)? = null
+    var onRangeChanged: ((startStep: Int, endStep: Int) -> Unit)? = null
+
+    var rangeStartStep: Int = 0
+        set(v) { field = v.coerceIn(0, (rangeEndStep - 4).coerceAtLeast(0)); invalidate() }
+    var rangeEndStep: Int = 64
+        set(v) { field = v.coerceAtLeast(rangeStartStep + 4); invalidate() }
 
     var gridSteps: Int = 1 // 1=1/16, 2=1/8, 4=1/4, 8=1/2, 16=1 Bar
         set(value) {
@@ -62,12 +69,18 @@ class PianoRollView @JvmOverloads constructor(
     private val totalRows = maxMidi - minMidi + 1 // 85 keys across 7 octaves
     private val visibleRows = 13 // ~1 octave visible cleanly at a time
     private val keyRulerWidth = 74f
+    private val headerH = 44f
+    private var draggingRangeMarker = 0 // 0=none, 1=start, 2=end
+    private var headerTouchActive = false
+    private var headerDownX = 0f
+    private var didDragRangeMarker = false
 
-    private fun rowHeightPx(): Float = (height.toFloat() / visibleRows).coerceAtLeast(32f)
+    private fun rowHeightPx(): Float = ((height - headerH).coerceAtLeast(1f) / visibleRows).coerceAtLeast(32f)
 
     private fun ensureScrollYInitialized() {
         val rowH = rowHeightPx()
-        val maxScrollY = (totalRows * rowH - height.toFloat()).coerceAtLeast(0f)
+        val gridH = (height - headerH).coerceAtLeast(1f)
+        val maxScrollY = (totalRows * rowH - gridH).coerceAtLeast(0f)
         if (scrollY < 0f) {
             // Default view shows C4..C5 (row for note 72 = C5 at top)
             scrollY = ((maxMidi - 72) * rowH).coerceIn(0f, maxScrollY)
@@ -128,6 +141,9 @@ class PianoRollView @JvmOverloads constructor(
     private var dragDownNote = 60
     private var dragSnapshots: List<DragNoteSnapshot> = emptyList()
     private var currentActiveKeys: MutableList<Pair<DawClip, Pair<Int, Int>>> = mutableListOf()
+    private var touchDownX = 0f
+    private var touchDownY = 0f
+    private var touchMovedPastSlop = false
 
     private fun previewNote(trackIdx: Int, midiNote: Int) {
         val key = Pair(trackIdx, midiNote)
@@ -201,6 +217,17 @@ class PianoRollView @JvmOverloads constructor(
         color = Color.parseColor("#EF4444")
         strokeWidth = 4f
     }
+    private val headerPaint = Paint().apply { color = Color.parseColor("#131822") }
+    private val headerBorderPaint = Paint().apply { color = Color.parseColor("#334155"); strokeWidth = 2f }
+    private val headerTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#94A3B8"); textSize = 20f }
+    private val rangeSpanPaint = Paint().apply { color = Color.argb(55, 56, 189, 248) }
+    private val startMarkerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#38BDF8"); strokeWidth = 3f }
+    private val endMarkerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F59E0B"); strokeWidth = 3f }
+    private val markerTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#0B0E14")
+        textSize = 18f
+        isFakeBoldText = true
+    }
 
     fun bindTrack(t: DawTrackState, clipId: Long? = null) {
         track = t
@@ -215,12 +242,13 @@ class PianoRollView @JvmOverloads constructor(
             if (sx < scrollX || ex > scrollX + gridW) {
                 scrollX = sx.coerceAtLeast(0f)
             }
-            if (sel.notes.isNotEmpty() && height > 0) {
+            if (sel.notes.isNotEmpty() && height > headerH) {
                 val avgNote = sel.notes.map { it.second }.average().toInt().coerceIn(minMidi, maxMidi)
                 val rowH = rowHeightPx()
-                val maxSY = (totalRows * rowH - height.toFloat()).coerceAtLeast(0f)
+                val gridH = (height - headerH).coerceAtLeast(1f)
+                val maxSY = (totalRows * rowH - gridH).coerceAtLeast(0f)
                 val targetY = ((maxMidi - (avgNote + 5)).coerceAtLeast(0) * rowH).coerceIn(0f, maxSY)
-                if (scrollY < 0f || ((maxMidi - avgNote) * rowH !in scrollY..(scrollY + height))) {
+                if (scrollY < 0f || ((maxMidi - avgNote) * rowH !in scrollY..(scrollY + gridH))) {
                     scrollY = targetY
                 }
             }
@@ -237,22 +265,26 @@ class PianoRollView @JvmOverloads constructor(
         val cellW = cellWidthPx()
         ensureScrollYInitialized()
         val cellH = rowHeightPx()
+        val gridH = (h - headerH).coerceAtLeast(1f)
+
+        canvas.save()
+        canvas.clipRect(0f, headerH, w, h)
 
         val t = track
         val selClip = t?.clips?.firstOrNull { it.id == selectedClipId }
         if (selClip != null) {
             val sx = (gridLeft + selClip.startStep * cellW - scrollX).coerceAtLeast(gridLeft)
             val ex = (gridLeft + (selClip.startStep + selClip.lengthSteps) * cellW - scrollX).coerceAtMost(w)
-            if (ex > sx) canvas.drawRect(sx, 0f, ex, h, selRegionPaint)
+            if (ex > sx) canvas.drawRect(sx, headerH, ex, h, selRegionPaint)
         }
 
         val firstVisRow = ((scrollY / cellH).toInt() - 1).coerceIn(0, totalRows - 1)
-        val lastVisRow = (((scrollY + h) / cellH).toInt() + 1).coerceIn(0, totalRows - 1)
+        val lastVisRow = (((scrollY + gridH) / cellH).toInt() + 1).coerceIn(0, totalRows - 1)
 
         if (!automationMode) {
             for (r in firstVisRow..lastVisRow) {
                 val note = maxMidi - r
-                val top = r * cellH - scrollY
+                val top = headerH + r * cellH - scrollY
                 val isBlack = isBlackKey(note)
                 if (isBlack) {
                     canvas.drawRect(gridLeft, top, w, top + cellH, rowDarkPaint)
@@ -260,9 +292,9 @@ class PianoRollView @JvmOverloads constructor(
                 canvas.drawLine(gridLeft, top + cellH, w, top + cellH, if (note % 12 == 0) beatPaint else gridPaint)
             }
         } else {
-            val autoCellH = h / visibleRows
+            val autoCellH = gridH / visibleRows
             for (r in 0..visibleRows) {
-                val y = r * autoCellH
+                val y = headerH + r * autoCellH
                 canvas.drawLine(gridLeft, y, w, y, gridPaint)
             }
         }
@@ -278,7 +310,7 @@ class PianoRollView @JvmOverloads constructor(
                 s % gridSteps == 0 -> gridPaint
                 else -> continue
             }
-            canvas.drawLine(x, 0f, x, h, p)
+            canvas.drawLine(x, headerH, x, h, p)
         }
 
         if (t != null) {
@@ -295,9 +327,9 @@ class PianoRollView @JvmOverloads constructor(
                             val left = gridLeft + globalStep * cellW - scrollX + 1.5f
                             val noteW = (lenSteps * cellW - 3f).coerceAtLeast(cellW - 3f)
                             val right = left + noteW
-                            val top = r * cellH - scrollY + 2.5f
+                            val top = headerH + r * cellH - scrollY + 2.5f
                             val bottom = top + cellH - 5f
-                            if (right < gridLeft || left > w || bottom < 0f || top > h) continue
+                            if (right < gridLeft || left > w || bottom < headerH || top > h) continue
                             val drawLeft = left.coerceAtLeast(gridLeft)
                             canvas.drawRoundRect(drawLeft, top, right, bottom, 4f, 4f, paint)
                             val isSelNote = Pair(clip.id, Pair(relStep, note)) in selectedNotes
@@ -319,34 +351,27 @@ class PianoRollView @JvmOverloads constructor(
                     color = Color.parseColor("#F59E0B")
                     textSize = 24f
                 }
-                canvas.drawText("Automation: $pName (Tap or drag to draw curve)", 16f, 30f, labelP)
+                canvas.drawText("Automation: $pName (Tap or drag to draw curve)", 16f, headerH + 30f, labelP)
 
                 val sorted = lane.entries.sortedBy { it.key }
                 for (i in sorted.indices) {
                     val (s, v) = sorted[i]
                     val x = gridLeft + (s + 0.5f) * cellW - scrollX
-                    val y = (1f - v) * h
+                    val y = headerH + (1f - v) * gridH
                     canvas.drawCircle(x, y, 10f, autoPaint)
                     if (i > 0) {
                         val (ps, pv) = sorted[i - 1]
-                        canvas.drawLine(gridLeft + (ps + 0.5f) * cellW - scrollX, (1f - pv) * h, x, y, autoPaint)
+                        canvas.drawLine(gridLeft + (ps + 0.5f) * cellW - scrollX, headerH + (1f - pv) * gridH, x, y, autoPaint)
                     }
                 }
             }
         }
 
-        if (playheadBeat >= 0f) {
-            val px = gridLeft + (playheadBeat / 0.25f) * cellW - scrollX
-            if (px in gridLeft..w) {
-                canvas.drawLine(px, 0f, px, h, playheadPaint)
-            }
-        }
-
-        // Draw fixed Piano key ruler last across visible octaves
+        // Draw fixed Piano key ruler inside body clip
         if (!automationMode) {
             for (r in firstVisRow..lastVisRow) {
                 val note = maxMidi - r
-                val top = r * cellH - scrollY
+                val top = headerH + r * cellH - scrollY
                 val isBlack = isBlackKey(note)
                 canvas.drawRect(0f, top, keyRulerWidth - 2f, top + cellH - 1f, if (isBlack) blackKeyPaint else whiteKeyPaint)
                 keyLabelPaint.color = when {
@@ -357,13 +382,61 @@ class PianoRollView @JvmOverloads constructor(
                 canvas.drawText(noteName(note), 8f, top + cellH * 0.68f, keyLabelPaint)
             }
         }
+        canvas.restore()
+
+        // Top Timer Ruler
+        canvas.drawRect(0f, 0f, w, headerH, headerPaint)
+        if (!automationMode) {
+            canvas.drawRect(0f, 0f, gridLeft - 2f, headerH, rowDarkPaint)
+            canvas.drawText("TIME", 10f, 29f, headerTextPaint)
+        }
+        canvas.save()
+        canvas.clipRect(gridLeft, 0f, w, headerH)
+        val rStartX = gridLeft + rangeStartStep * cellW - scrollX
+        val rEndX = gridLeft + rangeEndStep * cellW - scrollX
+        canvas.drawRect(rStartX.coerceIn(gridLeft, w), 0f, rEndX.coerceIn(gridLeft, w), 12f, rangeSpanPaint)
+
+        for (s in firstVisStep..lastVisStep) {
+            val x = gridLeft + s * cellW - scrollX
+            if (x < gridLeft - 60f || x > w + 20f) continue
+            if (s % 16 == 0) {
+                canvas.drawLine(x, 0f, x, headerH, barPaint)
+                canvas.drawText("Bar ${(s / 16) + 1}", x + 6f, 30f, headerTextPaint)
+            } else if (s % 4 == 0) {
+                canvas.drawLine(x, headerH * 0.55f, x, headerH, beatPaint)
+            }
+        }
+        if (rStartX in (gridLeft - 30f)..(w + 30f)) {
+            canvas.drawLine(rStartX, 0f, rStartX, headerH, startMarkerPaint)
+            canvas.drawRoundRect(rStartX, 2f, rStartX + 26f, 24f, 4f, 4f, startMarkerPaint)
+            canvas.drawText("S", rStartX + 7f, 19f, markerTextPaint)
+        }
+        if (rEndX in (gridLeft - 30f)..(w + 30f)) {
+            canvas.drawLine(rEndX, 0f, rEndX, headerH, endMarkerPaint)
+            canvas.drawRoundRect(rEndX - 26f, 2f, rEndX, 24f, 4f, 4f, endMarkerPaint)
+            canvas.drawText("E", rEndX - 19f, 19f, markerTextPaint)
+        }
+        canvas.restore()
+        canvas.drawLine(0f, headerH, w, headerH, headerBorderPaint)
+
+        // Start / End lines across body + Playhead
+        if (rStartX in gridLeft..w) canvas.drawLine(rStartX, headerH, rStartX, h, startMarkerPaint)
+        if (rEndX in gridLeft..w) canvas.drawLine(rEndX, headerH, rEndX, h, endMarkerPaint)
+        if (playheadBeat >= 0f) {
+            val px = gridLeft + (playheadBeat / 0.25f) * cellW - scrollX
+            if (px in gridLeft..w) {
+                canvas.drawLine(px, 0f, px, h, playheadPaint)
+                canvas.drawRect(px - 6f, 0f, px + 6f, 10f, playheadPaint)
+            }
+        }
     }
 
     private fun findNoteHitWithEdge(x: Float, y: Float): Triple<DawClip, Pair<Int, Int>, DragMode>? {
+        if (y < headerH) return null
         val t = track ?: return null
         ensureScrollYInitialized()
         val cellH = rowHeightPx()
-        val row = ((y + scrollY) / cellH).toInt().coerceIn(0, totalRows - 1)
+        val row = ((y - headerH + scrollY) / cellH).toInt().coerceIn(0, totalRows - 1)
         val note = maxMidi - row
         val gridLeft = keyRulerWidth
         if (x < gridLeft) return null
@@ -402,10 +475,11 @@ class PianoRollView @JvmOverloads constructor(
     }
 
     private fun handleSingleTapNote(x: Float, y: Float) {
+        if (y < headerH) return
         val t = track ?: return
         ensureScrollYInitialized()
         val cellH = rowHeightPx()
-        val row = ((y + scrollY) / cellH).toInt().coerceIn(0, totalRows - 1)
+        val row = ((y - headerH + scrollY) / cellH).toInt().coerceIn(0, totalRows - 1)
         val note = maxMidi - row
 
         val gridLeft = keyRulerWidth
@@ -495,7 +569,7 @@ class PianoRollView @JvmOverloads constructor(
         }
 
         override fun onLongPress(e: MotionEvent) {
-            if (automationMode || activeDragMode != DragMode.NONE) return
+            if (automationMode || activeDragMode != DragMode.NONE || headerTouchActive || touchMovedPastSlop || e.y < headerH) return
             val hit = findNoteHitWithEdge(e.x, e.y)
             if (hit != null) {
                 val (clip, key, _) = hit
@@ -510,9 +584,9 @@ class PianoRollView @JvmOverloads constructor(
         }
 
         override fun onScroll(e1: MotionEvent?, e2: MotionEvent, distanceX: Float, distanceY: Float): Boolean {
-            if (automationMode || activeDragMode != DragMode.NONE) return false
+            if (automationMode || activeDragMode != DragMode.NONE || headerTouchActive) return false
             ensureScrollYInitialized()
-            val maxSY = (totalRows * rowHeightPx() - height.toFloat()).coerceAtLeast(0f)
+            val maxSY = (totalRows * rowHeightPx() - (height - headerH).coerceAtLeast(1f)).coerceAtLeast(0f)
             scrollX = (scrollX + distanceX).coerceAtLeast(0f)
             scrollY = (scrollY + distanceY).coerceIn(0f, maxSY)
             invalidate()
@@ -520,18 +594,89 @@ class PianoRollView @JvmOverloads constructor(
         }
     })
 
+    private fun handleTimerTouchEvent(event: MotionEvent, gridLeft: Float, cellW: Float): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                if (event.y <= headerH + 14f && event.x >= gridLeft - 12f) {
+                    val sX = gridLeft + rangeStartStep * cellW - scrollX
+                    val eX = gridLeft + rangeEndStep * cellW - scrollX
+                    val hitStart = event.x in (sX - 18f)..(sX + 36f)
+                    val hitEnd = event.x in (eX - 36f)..(eX + 18f)
+                    draggingRangeMarker = when {
+                        hitStart && hitEnd -> if (kotlin.math.abs(event.x - sX) <= kotlin.math.abs(event.x - eX)) 1 else 2
+                        hitStart -> 1
+                        hitEnd -> 2
+                        else -> 0
+                    }
+                    headerTouchActive = true
+                    headerDownX = event.x
+                    didDragRangeMarker = false
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    return true
+                }
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (headerTouchActive) {
+                    if (draggingRangeMarker != 0) {
+                        if (!didDragRangeMarker && kotlin.math.abs(event.x - headerDownX) > 8f) {
+                            didDragRangeMarker = true
+                            onBeforeTouchMutate?.invoke()
+                        }
+                        if (didDragRangeMarker) {
+                            val rawStep = ((event.x - gridLeft + scrollX) / cellW)
+                            val step = (kotlin.math.round(rawStep / 4f) * 4).toInt().coerceAtLeast(0)
+                            if (draggingRangeMarker == 1) {
+                                rangeStartStep = step.coerceIn(0, rangeEndStep - 4)
+                            } else {
+                                rangeEndStep = step.coerceAtLeast(rangeStartStep + 4)
+                            }
+                            invalidate()
+                        }
+                    }
+                    return true
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (headerTouchActive) {
+                    val wasDrag = didDragRangeMarker
+                    val wasMarker = draggingRangeMarker
+                    headerTouchActive = false
+                    draggingRangeMarker = 0
+                    didDragRangeMarker = false
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    if (wasDrag && wasMarker != 0) {
+                        onRangeChanged?.invoke(rangeStartStep, rangeEndStep)
+                    } else if (event.actionMasked == MotionEvent.ACTION_UP) {
+                        val clickedStep = kotlin.math.round(((event.x - gridLeft).coerceAtLeast(0f) + scrollX) / cellW).toInt().coerceAtLeast(0)
+                        val clickedBeat = clickedStep * 0.25f
+                        playheadBeat = clickedBeat
+                        onPlayheadSeek?.invoke(clickedBeat)
+                    }
+                    invalidate()
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val t = track ?: return false
+        val gridLeft = if (automationMode) 0f else keyRulerWidth
+        val cellW = cellWidthPx()
+        if (handleTimerTouchEvent(event, gridLeft, cellW)) return true
         if (!automationMode) {
-            val cellW = cellWidthPx()
             val cellH = rowHeightPx()
-            val gridLeft = keyRulerWidth
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     activeDragMode = DragMode.NONE
                     candidateDragMode = DragMode.NONE
                     candidateClip = null
                     candidateKey = null
+                    touchDownX = event.x
+                    touchDownY = event.y
+                    touchMovedPastSlop = false
+                    noteGestureDetector.setIsLongpressEnabled(true)
                     val hit = findNoteHitWithEdge(event.x, event.y)
                     if (hit != null) {
                         val (clip, key, hitMode) = hit
@@ -541,10 +686,14 @@ class PianoRollView @JvmOverloads constructor(
                         dragDownX = event.x
                         dragDownY = event.y
                         dragDownStep = (((event.x - gridLeft) + scrollX) / cellW).toInt().coerceAtLeast(0)
-                        dragDownNote = maxMidi - ((event.y + scrollY) / cellH).toInt().coerceIn(0, totalRows - 1)
+                        dragDownNote = maxMidi - ((event.y - headerH + scrollY) / cellH).toInt().coerceIn(0, totalRows - 1)
                     }
                 }
                 MotionEvent.ACTION_MOVE -> {
+                    if (kotlin.math.hypot(event.x - touchDownX, event.y - touchDownY) > 8f) {
+                        touchMovedPastSlop = true
+                        noteGestureDetector.setIsLongpressEnabled(false)
+                    }
                     val cClip = candidateClip
                     val cKey = candidateKey
                     if (cClip != null && cKey != null && candidateDragMode != DragMode.NONE) {
@@ -600,7 +749,7 @@ class PianoRollView @JvmOverloads constructor(
                             return true
                         } else if (activeDragMode == DragMode.MOVE) {
                             val curStep = (((event.x - gridLeft) + scrollX) / cellW).toInt()
-                            val curNote = maxMidi - ((event.y + scrollY) / cellH).toInt().coerceIn(0, totalRows - 1)
+                            val curNote = maxMidi - ((event.y - headerH + scrollY) / cellH).toInt().coerceIn(0, totalRows - 1)
                             val rawDStep = curStep - dragDownStep
                             var dStep = Math.round(rawDStep.toFloat() / gridSteps) * gridSteps
                             var dPitch = curNote - dragDownNote
@@ -656,13 +805,13 @@ class PianoRollView @JvmOverloads constructor(
             return noteGestureDetector.onTouchEvent(event)
         }
 
-        val cellW = cellWidthPx()
-        if (event.action == MotionEvent.ACTION_DOWN || event.action == MotionEvent.ACTION_MOVE) {
+        if (event.y > headerH && (event.action == MotionEvent.ACTION_DOWN || event.action == MotionEvent.ACTION_MOVE)) {
             val step = ((event.x + scrollX) / cellW).toInt().coerceAtLeast(0)
             if (event.action == MotionEvent.ACTION_DOWN) {
                 onBeforeTouchMutate?.invoke()
             }
-            val valNorm = (1f - (event.y / height)).coerceIn(0f, 1f)
+            val gridH = (height - headerH).coerceAtLeast(1f)
+            val valNorm = (1f - ((event.y - headerH) / gridH)).coerceIn(0f, 1f)
             val lane = t.automationLanes.getOrPut(t.activeAutoParam) { mutableMapOf() }
             lane[step] = valNorm
             onGridChanged?.invoke()
