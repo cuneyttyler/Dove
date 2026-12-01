@@ -375,6 +375,13 @@
                         android:textColor="#FFFFFF" />
 
                     <Spinner
+                        android:id="@+id/spinnerRollGridSize"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:backgroundTint="#38BDF8"
+                        android:visibility="gone" />
+
+                    <Spinner
                         android:id="@+id/spinnerAutoParam"
                         android:layout_width="wrap_content"
                         android:layout_height="34dp"

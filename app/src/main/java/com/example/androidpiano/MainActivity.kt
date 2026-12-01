@@ -57,6 +57,7 @@ class MainActivity : AppCompatActivity() {
     private val masterFxParams = Array(8) { FloatArray(8) { 0.45f } }
     private var selectedClipId: Long? = null
     private var copiedClip: DawClip? = null
+    private var copiedNotes: List<Triple<Int, Int, Int>> = emptyList() // (offsetStep, midiNote, lenSteps)
     private var showingBrowserFx = false
     private var isPlaying = false
     private var isRecording = false
@@ -210,6 +211,9 @@ class MainActivity : AppCompatActivity() {
         pianoRoll.onClipSelectionChanged = { clip ->
             selectedClipId = clip?.id
             arrangementView.selectedClipId = selectedClipId
+        }
+        pianoRoll.onLongTapMenuRequested = { touchX, touchY, tappedStep ->
+            showPianoRollNotesMenu(touchX, touchY, tappedStep)
         }
 
         pianoKeyboard.onNoteEvent = { note, isOn ->
@@ -1545,10 +1549,93 @@ class MainActivity : AppCompatActivity() {
         rebuildTrackList()
     }
 
+    private fun showPianoRollNotesMenu(touchX: Float, touchY: Float, tappedStep: Int) {
+        val t = tracks.getOrNull(selectedTrackIdx) ?: return
+        val selItems = pianoRoll.getSelectedNoteItems()
+        val anchor = createMenuAnchor(touchX, touchY)
+        val popup = PopupMenu(this, anchor)
+
+        if (selItems.isNotEmpty()) {
+            popup.menu.add(0, 1, 1, "Copy Selected (${selItems.size})")
+            popup.menu.add(0, 2, 2, "Duplicate Selected")
+            popup.menu.add(0, 4, 4, "Delete Selected")
+            popup.menu.add(0, 6, 6, "Clear Selection")
+        }
+        if (copiedNotes.isNotEmpty()) {
+            popup.menu.add(0, 3, 3, "Paste Notes (${copiedNotes.size})")
+        }
+        popup.menu.add(0, 5, 5, "Select All in Clip")
+
+        popup.setOnDismissListener { (anchor.parent as? android.view.ViewGroup)?.removeView(anchor) }
+        popup.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                1 -> {
+                    val minAbs = selItems.minOf { (c, k, _) -> c.startStep + k.first }
+                    copiedNotes = selItems.map { (c, k, len) ->
+                        Triple((c.startStep + k.first) - minAbs, k.second, len)
+                    }
+                    Toast.makeText(this, "Copied ${copiedNotes.size} notes", Toast.LENGTH_SHORT).show()
+                }
+                2 -> {
+                    if (selItems.isNotEmpty()) {
+                        pushUndoSnapshot()
+                        val minAbs = selItems.minOf { (c, k, _) -> c.startStep + k.first }
+                        val maxEnd = selItems.maxOf { (c, k, len) -> c.startStep + k.first + len }
+                        val span = (maxEnd - minAbs).coerceAtLeast(pianoRoll.gridSteps)
+                        val newSel = mutableListOf<Pair<Long, Pair<Int, Int>>>()
+                        for ((clip, key, len) in selItems) {
+                            val newRel = key.first + span
+                            val nk = Pair(newRel, key.second)
+                            clip.notes.add(nk)
+                            clip.noteLengths[nk] = len
+                            val neededLen = ((newRel + len + 15) / 16) * 16
+                            if (neededLen > clip.lengthSteps) clip.lengthSteps = neededLen
+                            newSel.add(Pair(clip.id, nk))
+                        }
+                        pianoRoll.setSelectedNoteIds(newSel)
+                        syncTrackToEngine(t)
+                        arrangementView.tracks = tracks.toList()
+                        triggerAutosave()
+                    }
+                }
+                3 -> {
+                    if (copiedNotes.isNotEmpty()) {
+                        pushUndoSnapshot()
+                        val targetClip = t.clips.firstOrNull { tappedStep >= it.startStep && tappedStep < it.startStep + it.lengthSteps }
+                            ?: t.clips.firstOrNull { it.id == selectedClipId }
+                            ?: DawClip(System.nanoTime(), (tappedStep / 16) * 16, 16).also { t.clips.add(it) }
+                        val baseRel = (tappedStep - targetClip.startStep).coerceAtLeast(0)
+                        val newSel = mutableListOf<Pair<Long, Pair<Int, Int>>>()
+                        for ((off, note, len) in copiedNotes) {
+                            val nk = Pair(baseRel + off, note)
+                            targetClip.notes.add(nk)
+                            targetClip.noteLengths[nk] = len
+                            val neededLen = ((nk.first + len + 15) / 16) * 16
+                            if (neededLen > targetClip.lengthSteps) targetClip.lengthSteps = neededLen
+                            newSel.add(Pair(targetClip.id, nk))
+                        }
+                        selectedClipId = targetClip.id
+                        pianoRoll.selectedClipId = targetClip.id
+                        pianoRoll.setSelectedNoteIds(newSel)
+                        syncTrackToEngine(t)
+                        arrangementView.tracks = tracks.toList()
+                        triggerAutosave()
+                    }
+                }
+                4 -> pianoRoll.deleteSelectedNotes()
+                5 -> pianoRoll.selectAllInCurrentClip()
+                6 -> pianoRoll.clearSelectedNotes()
+            }
+            true
+        }
+        popup.show()
+    }
+
     private fun closeAutomationMode(returnToPrevTab: Boolean = true) {
         pianoRoll.automationMode = false
         findViewById<Button>(R.id.btnAutoToggle).text = "Notes"
         findViewById<Spinner>(R.id.spinnerAutoParam).visibility = View.GONE
+        findViewById<Spinner>(R.id.spinnerRollGridSize).visibility = if (currentWorkspaceTab == 1) View.VISIBLE else View.GONE
         if (returnToPrevTab && workspaceTabBeforeAuto != 1) {
             showWorkspaceTab(workspaceTabBeforeAuto)
         }
@@ -1586,6 +1673,7 @@ class MainActivity : AppCompatActivity() {
         val tabInst = findViewById<Button>(R.id.tabInstrument)
         val tabFx = findViewById<Button>(R.id.tabFx)
         val autoSpin = findViewById<Spinner>(R.id.spinnerAutoParam)
+        val rollGridSpin = findViewById<Spinner>(R.id.spinnerRollGridSize)
         val btnAuto = findViewById<Button>(R.id.btnAutoToggle)
         val btnClear = findViewById<Button>(R.id.btnClearRoll)
         val gridSpin = findViewById<Spinner>(R.id.spinnerGridSize)
@@ -1600,6 +1688,7 @@ class MainActivity : AppCompatActivity() {
         gridSpin.visibility = if (which == 0) View.VISIBLE else View.GONE
         zoomOut.visibility = if (which == 0) View.VISIBLE else View.GONE
         zoomIn.visibility = if (which == 0) View.VISIBLE else View.GONE
+        rollGridSpin.visibility = if (which == 1 && !pianoRoll.automationMode) View.VISIBLE else View.GONE
         autoSpin.visibility = if (which == 1 && pianoRoll.automationMode) View.VISIBLE else View.GONE
         btnAuto.visibility = if (which == 1) View.VISIBLE else View.GONE
         btnClear.visibility = if (which == 1) View.VISIBLE else View.GONE
@@ -1620,8 +1709,20 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupWorkspaceTabs() {
         val autoSpin = findViewById<Spinner>(R.id.spinnerAutoParam)
+        val rollGridSpin = findViewById<Spinner>(R.id.spinnerRollGridSize)
         val btnAuto = findViewById<Button>(R.id.btnAutoToggle)
         val btnClear = findViewById<Button>(R.id.btnClearRoll)
+
+        val rollGridLabels = listOf("Grid: 1/16", "Grid: 1/8", "Grid: 1/4", "Grid: 1/2", "Grid: 1 Bar")
+        val rollGridVals = listOf(1, 2, 4, 8, 16)
+        rollGridSpin.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, rollGridLabels)
+        rollGridSpin.setSelection(0)
+        rollGridSpin.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                pianoRoll.gridSteps = rollGridVals[pos]
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
 
         autoSpin.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
@@ -1658,6 +1759,8 @@ class MainActivity : AppCompatActivity() {
             } else {
                 val sel = t.clips.firstOrNull { it.id == pianoRoll.selectedClipId }
                 sel?.notes?.clear()
+                sel?.noteLengths?.clear()
+                pianoRoll.clearSelectedNotes()
             }
             syncTrackToEngine(t)
             pianoRoll.invalidate()
