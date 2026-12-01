@@ -241,14 +241,17 @@ class MainActivity : AppCompatActivity() {
             } else null
         }
 
-        arrangementView.onClipLongPressed = { trackPos, clip ->
+        arrangementView.onClipLongPressed = { trackPos, clip, touchX, touchY ->
             selectedClipId = clip.id
             selectTrackByListPos(trackPos)
-            val popup = PopupMenu(this, arrangementView)
+            val anchor = createMenuAnchor(touchX, touchY)
+            val popup = PopupMenu(this, anchor)
             popup.menu.add(0, 1, 1, "Open in Piano Roll")
-            popup.menu.add(0, 2, 2, "Copy Clip")
-            popup.menu.add(0, 3, 3, "Duplicate Clip")
-            popup.menu.add(0, 4, 4, "Delete Clip")
+            popup.menu.add(0, 5, 2, "Quantize MIDI...")
+            popup.menu.add(0, 2, 3, "Copy Clip")
+            popup.menu.add(0, 3, 4, "Duplicate Clip")
+            popup.menu.add(0, 4, 5, "Delete Clip")
+            popup.setOnDismissListener { (anchor.parent as? android.view.ViewGroup)?.removeView(anchor) }
             popup.setOnMenuItemClickListener { item ->
                 val t = tracks.getOrNull(trackPos) ?: return@setOnMenuItemClickListener true
                 when (item.itemId) {
@@ -256,6 +259,7 @@ class MainActivity : AppCompatActivity() {
                         pianoRoll.bindTrack(t, clip.id)
                         showWorkspaceTab(1)
                     }
+                    5 -> showQuantizeDialog(t, clip)
                     2 -> {
                         copiedClip = DawClip(0L, 0, clip.lengthSteps, clip.notes.toMutableSet())
                         Toast.makeText(this, "Clip copied", Toast.LENGTH_SHORT).show()
@@ -289,14 +293,16 @@ class MainActivity : AppCompatActivity() {
             popup.show()
         }
 
-        arrangementView.onEmptyLongPressed = { trackPos, snappedStep ->
+        arrangementView.onEmptyLongPressed = { trackPos, snappedStep, touchX, touchY ->
             selectTrackByListPos(trackPos)
-            val popup = PopupMenu(this, arrangementView)
+            val anchor = createMenuAnchor(touchX, touchY)
+            val popup = PopupMenu(this, anchor)
             if (copiedClip != null) {
                 popup.menu.add(0, 1, 1, "Paste Clip")
             }
             popup.menu.add(0, 2, 2, "Create New Clip")
             popup.menu.add(0, 3, 3, "Duplicate Track")
+            popup.setOnDismissListener { (anchor.parent as? android.view.ViewGroup)?.removeView(anchor) }
             popup.setOnMenuItemClickListener { item ->
                 val t = tracks.getOrNull(trackPos) ?: return@setOnMenuItemClickListener true
                 when (item.itemId) {
@@ -327,6 +333,76 @@ class MainActivity : AppCompatActivity() {
             }
             popup.show()
         }
+    }
+
+    private fun createMenuAnchor(x: Float, y: Float): View {
+        val container = findViewById<android.widget.FrameLayout>(R.id.workspaceContainer)
+        val anchor = View(this)
+        val lp = android.widget.FrameLayout.LayoutParams(2, 2).apply {
+            leftMargin = x.toInt().coerceIn(0, (container.width - 4).coerceAtLeast(0))
+            topMargin = y.toInt().coerceIn(0, (container.height - 4).coerceAtLeast(0))
+        }
+        container.addView(anchor, lp)
+        return anchor
+    }
+
+    private fun showQuantizeDialog(t: DawTrackState, clip: DawClip) {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(40, 24, 40, 16)
+        }
+        val gridLabels = listOf("1/16 Note (1 step)", "1/8 Note (2 steps)", "1/4 Note (4 steps)", "1/2 Note (8 steps)")
+        val gridVals = listOf(1, 2, 4, 8)
+        val strLabels = listOf("100% (Hard Snap)", "75%", "50%")
+        val strVals = listOf(1.0f, 0.75f, 0.5f)
+        val swingLabels = listOf("0% (Straight)", "25% Swing", "50% Swing")
+        val swingVals = listOf(0f, 0.25f, 0.5f)
+
+        val gridSpin = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, gridLabels)
+            setSelection(1)
+        }
+        val strSpin = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, strLabels)
+            setSelection(0)
+        }
+        val swingSpin = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, swingLabels)
+            setSelection(0)
+        }
+
+        box.addView(TextView(this).apply { text = "Quantize Grid" })
+        box.addView(gridSpin)
+        box.addView(TextView(this).apply { text = "Strength"; setPadding(0, 12, 0, 0) })
+        box.addView(strSpin)
+        box.addView(TextView(this).apply { text = "Swing"; setPadding(0, 12, 0, 0) })
+        box.addView(swingSpin)
+
+        AlertDialog.Builder(this)
+            .setTitle("Quantize MIDI Clip")
+            .setView(box)
+            .setPositiveButton("Apply") { _, _ ->
+                val g = gridVals[gridSpin.selectedItemPosition]
+                val str = strVals[strSpin.selectedItemPosition]
+                val sw = swingVals[swingSpin.selectedItemPosition]
+                val quantized = mutableSetOf<Pair<Int, Int>>()
+                for ((step, note) in clip.notes) {
+                    val snapped = ((step + g / 2) / g) * g
+                    val swingShift = if (sw > 0f && (snapped / g) % 2 == 1) (g * sw * 0.5f).toInt() else 0
+                    val target = (snapped + swingShift).coerceIn(0, (clip.lengthSteps - 1).coerceAtLeast(0))
+                    val finalStep = (step + ((target - step) * str).toInt()).coerceIn(0, (clip.lengthSteps - 1).coerceAtLeast(0))
+                    quantized.add(Pair(finalStep, note))
+                }
+                clip.notes.clear()
+                clip.notes.addAll(quantized)
+                syncTrackToEngine(t)
+                arrangementView.tracks = tracks.toList()
+                pianoRoll.invalidate()
+                triggerAutosave()
+                Toast.makeText(this, "Quantized ${clip.notes.size} notes", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun showCrashRecoveryDialog() {
@@ -995,7 +1071,7 @@ class MainActivity : AppCompatActivity() {
         // Master Bus Card
         val masterCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(10, 8, 10, 8)
+            setPadding(12, 14, 12, 14)
             background = pillDrawable(
                 if (isMasterSelected) "#1E293B" else "#0F172A",
                 "#F59E0B",
@@ -1068,7 +1144,7 @@ class MainActivity : AppCompatActivity() {
             val isSelected = !isMasterSelected && (listPos == selectedTrackIdx)
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(10, 8, 10, 8)
+                setPadding(12, 14, 12, 14)
                 background = pillDrawable(
                     if (isSelected) "#1E293B" else "#171E2B",
                     if (isSelected) "#38BDF8" else "#283244",
@@ -1377,7 +1453,7 @@ class MainActivity : AppCompatActivity() {
                         text = if (masterFxEnabled[slot]) "ON" else "OFF"
                         textSize = 10f
                         setTextColor(Color.WHITE)
-                        background = pillDrawable(if (masterFxEnabled[slot]) "#10B981" else "#475569", "#334155", 8f)
+                        background = pillDrawable(if (masterFxEnabled[slot]) "#6D28D9" else "#475569", if (masterFxEnabled[slot]) "#A78BFA" else "#334155", 8f)
                         setOnClickListener {
                             masterFxEnabled[slot] = !masterFxEnabled[slot]
                             AudioEngine.nativeSetMasterFxSlot(slot, currentFx.id, masterFxEnabled[slot])
@@ -1467,7 +1543,7 @@ class MainActivity : AppCompatActivity() {
                     text = if (t.fxEnabled[slot]) "ON" else "OFF"
                     textSize = 10f
                     setTextColor(Color.WHITE)
-                    background = pillDrawable(if (t.fxEnabled[slot]) "#10B981" else "#475569", "#334155", 8f)
+                    background = pillDrawable(if (t.fxEnabled[slot]) "#6D28D9" else "#475569", if (t.fxEnabled[slot]) "#A78BFA" else "#334155", 8f)
                     setOnClickListener {
                         t.fxEnabled[slot] = !t.fxEnabled[slot]
                         AudioEngine.nativeSetFxSlot(t.index, slot, currentFx.id, t.fxEnabled[slot])

@@ -27,7 +27,7 @@ class EnvelopeView @JvmOverloads constructor(
     private val bgPaint = Paint().apply { color = Color.parseColor("#0B0F17") }
     private val gridPaint = Paint().apply { color = Color.parseColor("#1E293B"); strokeWidth = 2f }
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#10B981")
+        color = Color.parseColor("#38BDF8")
         style = Paint.Style.STROKE
         strokeWidth = 4f
     }

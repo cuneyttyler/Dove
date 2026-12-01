@@ -30,13 +30,13 @@ class ArrangementView @JvmOverloads constructor(
     var onSelectionChanged: ((trackPos: Int, clip: DawClip?) -> Unit)? = null
     var onClipOpenRequested: ((trackPos: Int, clip: DawClip) -> Unit)? = null
     var onCreateClipRequested: ((trackPos: Int, startStep: Int, lengthSteps: Int) -> DawClip?)? = null
-    var onClipLongPressed: ((trackPos: Int, clip: DawClip) -> Unit)? = null
-    var onEmptyLongPressed: ((trackPos: Int, snappedStep: Int) -> Unit)? = null
+    var onClipLongPressed: ((trackPos: Int, clip: DawClip, touchX: Float, touchY: Float) -> Unit)? = null
+    var onEmptyLongPressed: ((trackPos: Int, snappedStep: Int, touchX: Float, touchY: Float) -> Unit)? = null
 
     private val totalBars = 16
-    private val headerH = 40f
-    private var barWidthPx = 200f
-    private var rowHeightPx = 88f
+    private val headerH = 42f
+    private var barWidthPx = 210f
+    private var rowHeightPx = 124f
     private var scrollX = 0f
     private var scrollY = 0f
 
@@ -62,7 +62,7 @@ class ArrangementView @JvmOverloads constructor(
 
     fun zoomBy(factor: Float) {
         barWidthPx = (barWidthPx * factor).coerceIn(85f, 480f)
-        rowHeightPx = (rowHeightPx * factor).coerceIn(58f, 150f)
+        rowHeightPx = (rowHeightPx * factor).coerceIn(80f, 200f)
         clampScroll()
         invalidate()
     }
@@ -129,11 +129,11 @@ class ArrangementView @JvmOverloads constructor(
             selectedPos = trackPos
             if (existing != null) {
                 selectedClipId = existing.id
-                onClipLongPressed?.invoke(trackPos, existing)
+                onClipLongPressed?.invoke(trackPos, existing, e.x, e.y)
             } else {
                 selectedClipId = null
                 val snapped = (step / gridStepSize) * gridStepSize
-                onEmptyLongPressed?.invoke(trackPos, snapped)
+                onEmptyLongPressed?.invoke(trackPos, snapped, e.x, e.y)
             }
             invalidate()
         }
