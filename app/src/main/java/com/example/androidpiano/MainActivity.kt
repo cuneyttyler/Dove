@@ -80,9 +80,11 @@ class MainActivity : AppCompatActivity() {
         val clip: DawClip,
         val relStep: Int,
         val note: Int,
-        val startBeat: Double
+        val startBeat: Double,
+        var keyReleasedOnPedal: Boolean = false
     )
     private val activeRecNotes = mutableMapOf<Pair<Int, Int>, ActiveRecNote>()
+    private var sustainPedalDown = false
     private var recUndoPushed = false
 
     private val uiHandler = Handler(Looper.getMainLooper())
@@ -228,7 +230,13 @@ class MainActivity : AppCompatActivity() {
                 if (t != null) {
                     AudioEngine.nativePushTrackMidi(t.index, status, d1, d2)
                     val type = status and 0xF0
-                    if (isRecording && isPlaying) {
+                    if (type == 0xB0 && d1 == 64) {
+                        val down = d2 >= 64
+                        sustainPedalDown = down
+                        if (!down && isRecording && isPlaying) {
+                            releasePedalDeferredRecNotes(t)
+                        }
+                    } else if (isRecording && isPlaying) {
                         if (type == 0x90 && d2 > 0) {
                             recordNoteOnToTrack(t, d1)
                         } else if (type == 0x80 || (type == 0x90 && d2 == 0)) {
@@ -1033,7 +1041,6 @@ class MainActivity : AppCompatActivity() {
             targetClip.noteLengths[key] = 1
             activeRecNotes[Pair(t.index, note)] = ActiveRecNote(t, targetClip, relStep, note, beat)
         }
-        syncTrackToEngine(t)
         runOnUiThread {
             if (!recUndoPushed) {
                 recUndoPushed = true
@@ -1046,8 +1053,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun recordNoteOffToTrack(t: DawTrackState, note: Int) {
         val rec = synchronized(activeRecNotes) {
+            val cur = activeRecNotes[Pair(t.index, note)] ?: return
+            if (sustainPedalDown) {
+                cur.keyReleasedOnPedal = true
+                return
+            }
             activeRecNotes.remove(Pair(t.index, note))
-        } ?: return
+            cur
+        }
         val curBeat = AudioEngine.nativeGetPlayheadBeat().coerceAtLeast(rec.startBeat)
         val elapsedSteps = ((curBeat - rec.startBeat) / 0.25).toInt().coerceAtLeast(1)
         synchronized(activeRecNotes) {
@@ -1058,6 +1071,33 @@ class MainActivity : AppCompatActivity() {
             }
         }
         syncTrackToEngine(rec.track)
+        runOnUiThread {
+            pianoRoll.invalidate()
+            arrangementView.tracks = tracks.toList()
+        }
+    }
+
+    private fun releasePedalDeferredRecNotes(t: DawTrackState) {
+        val finished = synchronized(activeRecNotes) {
+            val list = activeRecNotes.entries
+                .filter { it.key.first == t.index && it.value.keyReleasedOnPedal }
+                .map { it.key to it.value }
+            for ((k, _) in list) activeRecNotes.remove(k)
+            list.map { it.second }
+        }
+        if (finished.isEmpty()) return
+        val curBeat = AudioEngine.nativeGetPlayheadBeat()
+        synchronized(activeRecNotes) {
+            for (rec in finished) {
+                val elapsed = ((curBeat - rec.startBeat).coerceAtLeast(0.0) / 0.25).toInt().coerceAtLeast(1)
+                rec.clip.noteLengths[Pair(rec.relStep, rec.note)] = elapsed
+                val neededLen = ((rec.relStep + elapsed + 15) / 16) * 16
+                if (neededLen > rec.clip.lengthSteps) {
+                    rec.clip.lengthSteps = neededLen
+                }
+            }
+        }
+        syncTrackToEngine(t)
         runOnUiThread {
             pianoRoll.invalidate()
             arrangementView.tracks = tracks.toList()
@@ -1929,11 +1969,19 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun syncTrackToEngine(t: DawTrackState) {
+        val activeRecKeys = synchronized(activeRecNotes) {
+            activeRecNotes.values
+                .filter { it.track.index == t.index }
+                .map { it.clip.id to Pair(it.relStep, it.note) }
+                .toSet()
+        }
         AudioEngine.nativeClearTrackEvents(t.index)
         for (clip in t.clips) {
             for ((relStep, note) in clip.notes) {
+                val pair = Pair(relStep, note)
+                if (Pair(clip.id, pair) in activeRecKeys) continue
                 val beat = (clip.startStep + relStep) * 0.25
-                val lenSteps = (clip.noteLengths[Pair(relStep, note)] ?: 1).coerceAtLeast(1)
+                val lenSteps = (clip.noteLengths[pair] ?: 1).coerceAtLeast(1)
                 val durBeats = (lenSteps * 0.25 - 0.03).coerceAtLeast(0.18)
                 AudioEngine.nativeAddTrackEvent(t.index, beat, 0x90, note, 105)
                 AudioEngine.nativeAddTrackEvent(t.index, beat + durBeats, 0x80, note, 0)
