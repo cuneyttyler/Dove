@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <memory>
+#include <mutex>
 #include <vector>
 
 struct SampleZone {
@@ -22,7 +23,7 @@ class SamplerInstrument {
 public:
     static constexpr int kMaxVoices = 32;
 
-    float gainScale = 1.1f;
+    float gainScale = 1.15f;
     float attack = 0.005f;
     float decay = 0.3f;
     float sustain = 1.0f;
@@ -36,14 +37,14 @@ public:
     }
 
     void clearSamples() {
-        for (auto& v : mVoices) v.active = false;
+        std::lock_guard<std::mutex> lock(mZoneMutex);
         mZones.clear();
     }
 
     void addZone(int rootNote, int lowNote, int highNote,
                  int lowVel, int highVel, int sampleRate,
                  int channels, const float* pcmData, size_t numFrames) {
-        auto z = std::make_unique<SampleZone>();
+        auto z = std::make_shared<SampleZone>();
         z->rootNote = rootNote;
         z->lowNote = lowNote;
         z->highNote = highNote;
@@ -53,12 +54,20 @@ public:
         z->channels = channels;
         z->numFrames = numFrames;
         z->pcm.assign(pcmData, pcmData + numFrames * channels);
+
+        std::lock_guard<std::mutex> lock(mZoneMutex);
         mZones.push_back(std::move(z));
     }
 
-    bool hasSamples() const { return !mZones.empty(); }
+    bool hasSamples() const {
+        std::lock_guard<std::mutex> lock(mZoneMutex);
+        return !mZones.empty();
+    }
 
     void noteOn(int note, int velocity, int outputSampleRate) {
+        auto zone = findBestZone(note, velocity);
+        if (!zone || zone->numFrames < 2) return;
+
         Voice* target = nullptr;
         for (auto& v : mVoices) {
             if (!v.active) { target = &v; break; }
@@ -78,17 +87,11 @@ public:
         target->envLevel = 0.0f;
         target->envStage = 0; // 0=A, 1=D, 2=S, 3=R
         target->sampleRate = outputSampleRate;
-        target->zone = findBestZone(note, velocity);
+        target->zone = std::move(zone);
 
-        if (target->zone) {
-            double semi = static_cast<double>(note - target->zone->rootNote);
-            double rateRatio = static_cast<double>(target->zone->sampleRate) / outputSampleRate;
-            target->pitchRatio = rateRatio * std::pow(2.0, semi / 12.0);
-        } else {
-            double freq = 440.0 * std::pow(2.0, (note - 69) / 12.0);
-            target->synthPhase = 0.0;
-            target->synthInc = (2.0 * 3.14159265358979323846 * freq) / outputSampleRate;
-        }
+        double semi = static_cast<double>(note - target->zone->rootNote);
+        double rateRatio = static_cast<double>(target->zone->sampleRate) / outputSampleRate;
+        target->pitchRatio = rateRatio * std::pow(2.0, semi / 12.0);
     }
 
     void noteOff(int note) {
@@ -114,39 +117,23 @@ public:
 
     void allNotesOff() {
         mSustain = false;
-        for (auto& v : mVoices) v.active = false;
+        for (auto& v : mVoices) {
+            v.active = false;
+            v.zone.reset();
+        }
     }
 
     void process(float* left, float* right, int numFrames) {
         for (auto& v : mVoices) {
-            if (!v.active) continue;
-
-            const float gain = v.velocity * gainScale;
-            const float atkStep = 1.0f / std::max(1.0f, attack * v.sampleRate);
-            const float decStep = 1.0f / std::max(1.0f, decay * v.sampleRate);
-            const float relStep = 1.0f / std::max(1.0f, release * v.sampleRate);
-
-            if (!v.zone || v.zone->numFrames < 2) {
-                for (int i = 0; i < numFrames; ++i) {
-                    stepAdsr(v, atkStep, decStep, relStep);
-                    if (!v.active) break;
-                    float s = static_cast<float>(
-                        0.65 * std::sin(v.synthPhase) +
-                        0.25 * std::sin(v.synthPhase * 2.0) +
-                        0.10 * std::sin(v.synthPhase * 3.0)
-                    );
-                    v.synthPhase += v.synthInc;
-                    if (v.synthPhase > 6.28318530718) v.synthPhase -= 6.28318530718;
-                    float outS = s * v.envLevel * gain * 0.4f;
-                    left[i] += outS;
-                    right[i] += outS;
-                }
-                continue;
-            }
+            if (!v.active || !v.zone || v.zone->numFrames < 2) continue;
 
             const auto& pcm = v.zone->pcm;
             const size_t maxFrame = v.zone->numFrames - 1;
             const int ch = v.zone->channels;
+            const float gain = v.velocity * gainScale;
+            const float atkStep = 1.0f / std::max(1.0f, attack * v.sampleRate);
+            const float decStep = 1.0f / std::max(1.0f, decay * v.sampleRate);
+            const float relStep = 1.0f / std::max(1.0f, release * v.sampleRate);
 
             for (int i = 0; i < numFrames; ++i) {
                 stepAdsr(v, atkStep, decStep, relStep);
@@ -155,6 +142,7 @@ public:
                 size_t idx = static_cast<size_t>(v.position);
                 if (idx >= maxFrame) {
                     v.active = false;
+                    v.zone.reset();
                     break;
                 }
 
@@ -190,9 +178,7 @@ private:
         float envLevel = 0.0f;
         int envStage = 0;
         int sampleRate = 48000;
-        double synthPhase = 0.0;
-        double synthInc = 0.0;
-        const SampleZone* zone = nullptr;
+        std::shared_ptr<const SampleZone> zone;
     };
 
     void stepAdsr(Voice& v, float atkStep, float decStep, float relStep) {
@@ -204,12 +190,13 @@ private:
             if (v.envLevel <= sustain) { v.envLevel = sustain; v.envStage = 2; }
         } else if (v.envStage == 3) {
             v.envLevel -= relStep;
-            if (v.envLevel <= 0.0f) { v.envLevel = 0.0f; v.active = false; }
+            if (v.envLevel <= 0.0f) { v.envLevel = 0.0f; v.active = false; v.zone.reset(); }
         }
     }
 
-    const SampleZone* findBestZone(int note, int velocity) const {
-        const SampleZone* best = nullptr;
+    std::shared_ptr<const SampleZone> findBestZone(int note, int velocity) const {
+        std::lock_guard<std::mutex> lock(mZoneMutex);
+        std::shared_ptr<const SampleZone> best;
         int bestDist = 999;
         for (const auto& z : mZones) {
             if (note >= z->lowNote && note <= z->highNote &&
@@ -217,7 +204,7 @@ private:
                 int dist = std::abs(note - z->rootNote);
                 if (dist < bestDist) {
                     bestDist = dist;
-                    best = z.get();
+                    best = z;
                     if (dist == 0) break;
                 }
             }
@@ -226,6 +213,7 @@ private:
     }
 
     std::array<Voice, kMaxVoices> mVoices{};
-    std::vector<std::unique_ptr<SampleZone>> mZones;
+    mutable std::mutex mZoneMutex;
+    std::vector<std::shared_ptr<const SampleZone>> mZones;
     bool mSustain = false;
 };

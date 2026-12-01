@@ -182,7 +182,6 @@ class MainActivity : AppCompatActivity() {
         )
 
         loadStarterTemplate()
-        checkStorageAndLoadPiano()
 
         if (hadCrash) {
             showCrashRecoveryDialog()
@@ -387,13 +386,10 @@ class MainActivity : AppCompatActivity() {
             .create()
 
         layout.addView(styledDialogBtn("New Project (Grand + Synth + Drums)", "#0284C7") {
-            loadStarterTemplate()
-            checkStorageAndLoadPiano()
             dlg.dismiss()
         })
         layout.addView(styledDialogBtn("New Empty Project", "#1E293B") {
             loadEmptyProject()
-            checkStorageAndLoadPiano()
             dlg.dismiss()
         })
         layout.addView(styledDialogBtn("Open Project from File / Folder...", "#1E293B") {
