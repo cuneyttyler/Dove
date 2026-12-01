@@ -58,6 +58,15 @@ class ArrangementView @JvmOverloads constructor(
         set(v) { field = v.coerceIn(4, 32); invalidate() }
     var useSnap: Boolean = true
         set(v) { field = v; invalidate() }
+    var boxSelectMode: Boolean = false
+        set(v) {
+            field = v
+            if (!v) {
+                marqueeActive = false
+                marqueeDrawing = false
+            }
+            invalidate()
+        }
     var rangeStartStep: Int = 0
         set(v) { field = v.coerceIn(0, (rangeEndStep - 4).coerceAtLeast(0)); invalidate() }
     var rangeEndStep: Int = 64
@@ -494,6 +503,7 @@ class ArrangementView @JvmOverloads constructor(
                     parent?.requestDisallowInterceptTouchEvent(true)
                     return true
                 }
+                multiTapDetector.onDown(event.x, event.y)
                 val hit = findClipHitWithEdge(event.x, event.y)
                 if (hit != null) {
                     marqueeActive = false
@@ -507,15 +517,17 @@ class ArrangementView @JvmOverloads constructor(
                         clipDragDownY = event.y
                         clipDragDownStep = ((event.x + scrollX) / stepW).toInt().coerceAtLeast(0)
                     }
-                } else {
+                } else if (boxSelectMode && multiTapDetector.currentTapCount() <= 1) {
                     marqueeActive = true
                     marqueeDrawing = false
                     marqueeStartX = event.x
                     marqueeStartY = event.y
                     marqueeCurX = event.x
                     marqueeCurY = event.y
+                } else {
+                    marqueeActive = false
+                    marqueeDrawing = false
                 }
-                multiTapDetector.onDown(event.x, event.y)
             }
             MotionEvent.ACTION_MOVE -> {
                 if (kotlin.math.hypot(event.x - touchDownX, event.y - touchDownY) > 8f) {

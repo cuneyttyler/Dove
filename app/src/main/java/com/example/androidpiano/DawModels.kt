@@ -183,6 +183,8 @@ class MultiTapDetector(
     private var cancelled = false
     private var pendingRunnable: Runnable? = null
 
+    fun currentTapCount(): Int = tapCount
+
     fun cancel() {
         cancelled = true
         tapCount = 0

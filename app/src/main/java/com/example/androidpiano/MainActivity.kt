@@ -80,6 +80,8 @@ class MainActivity : AppCompatActivity() {
     private var isRestoringState = false
     private lateinit var btnUndo: Button
     private lateinit var btnRedo: Button
+    private lateinit var btnBoxSelect: Button
+    private var boxSelectEnabled = false
 
     private var audioStatus = "Starting..."
     private var midiStatus = "Waiting MIDI"
@@ -1257,11 +1259,11 @@ class MainActivity : AppCompatActivity() {
             "Single tap a clip: select it (clears previous selection; tap again to deselect).",
             "Double tap a clip: multi-select multiple clips. Double tap empty space: clear selection.",
             "Triple tap a clip: open that clip in Piano Roll.",
-            "Drag on empty space: draw a selection rectangle to select multiple clips.",
+            "One-finger drag on empty space pans/moves Track View; enable the ▭ Select icon next to Undo/Redo to drag-draw a selection rectangle instead.",
             "Long-tap a clip: Open in Piano Roll, Quantize MIDI, Split Clip Here, Merge Adjacent Clips, Copy, Cut, Duplicate, Delete, or Clear Selection.",
             "Long-tap empty space: Create New Clip, Paste Clips, Duplicate Track, or Set Start/End.",
             "Drag selected clip body to move all selected clips; drag start/end handles to resize.",
-            "Two-finger drag pans; pinch or tap − / + buttons to zoom in and out.",
+            "Two-finger drag also pans; pinch or tap − / + buttons to zoom in and out.",
             "Use the Grid & Use Snap / No Snap selectors to toggle grid snapping."
         ))
 
@@ -1270,10 +1272,10 @@ class MainActivity : AppCompatActivity() {
             "Single tap a note: select it (clears previous selection; tap again to deselect).",
             "Double tap a note: multi-select multiple notes. Double tap empty grid: clear note selection.",
             "Triple tap a note: delete that note.",
-            "Drag on empty grid: draw a selection rectangle to select multiple notes; tap left piano keys to preview pitch.",
+            "One-finger drag on empty grid pans Piano Roll (or draws a selection rectangle when ▭ Select is active); tap left piano keys to preview pitch.",
             "Long-tap grid or notes: Copy Selected, Cut Selected, Duplicate Selected, Paste Notes, Delete Selected, Select All in Clip, or Clear Selection.",
             "Drag selected note body to move all selected notes; drag left/right edges to resize start or length.",
-            "Two-finger drag pans; pinch or tap − / + buttons to zoom horizontally; tap Notes / Auto to draw Parameter Automation."
+            "Two-finger drag also pans; pinch or tap − / + buttons to zoom horizontally; tap Notes / Auto to draw Parameter Automation."
         ))
 
         addSection("Browser, Mixer, Synth VST & FX", listOf(
@@ -1751,8 +1753,18 @@ class MainActivity : AppCompatActivity() {
 
         btnUndo = findViewById(R.id.btnUndo)
         btnRedo = findViewById(R.id.btnRedo)
+        btnBoxSelect = findViewById(R.id.btnBoxSelect)
         btnUndo.setOnClickListener { performUndo() }
         btnRedo.setOnClickListener { performRedo() }
+        btnBoxSelect.setOnClickListener {
+            boxSelectEnabled = !boxSelectEnabled
+            arrangementView.boxSelectMode = boxSelectEnabled
+            pianoRoll.boxSelectMode = boxSelectEnabled
+            btnBoxSelect.backgroundTintList = android.content.res.ColorStateList.valueOf(
+                Color.parseColor(if (boxSelectEnabled) "#0284C7" else "#1E293B")
+            )
+            btnBoxSelect.setTextColor(Color.parseColor(if (boxSelectEnabled) "#FFFFFF" else "#94A3B8"))
+        }
         updateUndoRedoUi()
     }
 

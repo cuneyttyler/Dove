@@ -39,6 +39,15 @@ class PianoRollView @JvmOverloads constructor(
             field = value
             invalidate()
         }
+    var boxSelectMode: Boolean = false
+        set(value) {
+            field = value
+            if (!value) {
+                marqueeActive = false
+                marqueeDrawing = false
+            }
+            invalidate()
+        }
 
     var automationMode = false
         set(value) {
@@ -676,9 +685,11 @@ class PianoRollView @JvmOverloads constructor(
 
         override fun onScroll(e1: MotionEvent?, e2: MotionEvent, distanceX: Float, distanceY: Float): Boolean {
             if (automationMode || isTwoFingerPanning || marqueeActive || marqueeDrawing || activeDragMode != DragMode.NONE || headerTouchActive) return false
-            if ((e1?.x ?: 0f) >= keyRulerWidth) return false
             ensureScrollYInitialized()
             val maxSY = (totalRows * rowHeightPx() - (height - headerH).coerceAtLeast(1f)).coerceAtLeast(0f)
+            if ((e1?.x ?: 0f) >= keyRulerWidth) {
+                scrollX = (scrollX + distanceX).coerceAtLeast(0f)
+            }
             scrollY = (scrollY + distanceY).coerceIn(0f, maxSY)
             invalidate()
             return true
@@ -802,6 +813,7 @@ class PianoRollView @JvmOverloads constructor(
                     touchDownY = event.y
                     touchMovedPastSlop = false
                     noteGestureDetector.setIsLongpressEnabled(true)
+                    multiTapDetector.onDown(event.x, event.y)
                     val hit = findNoteHitWithEdge(event.x, event.y)
                     if (hit != null) {
                         val (clip, key, hitMode) = hit
@@ -812,14 +824,13 @@ class PianoRollView @JvmOverloads constructor(
                         dragDownY = event.y
                         dragDownStep = (((event.x - gridLeft) + scrollX) / cellW).toInt().coerceAtLeast(0)
                         dragDownNote = maxMidi - ((event.y - headerH + scrollY) / cellH).toInt().coerceIn(0, totalRows - 1)
-                    } else if (event.x >= gridLeft && event.y > headerH) {
+                    } else if (boxSelectMode && multiTapDetector.currentTapCount() <= 1 && event.x >= gridLeft && event.y > headerH) {
                         marqueeActive = true
                         marqueeStartX = event.x
                         marqueeStartY = event.y
                         marqueeCurX = event.x
                         marqueeCurY = event.y
                     }
-                    multiTapDetector.onDown(event.x, event.y)
                 }
                 MotionEvent.ACTION_MOVE -> {
                     if (kotlin.math.hypot(event.x - touchDownX, event.y - touchDownY) > 8f) {
