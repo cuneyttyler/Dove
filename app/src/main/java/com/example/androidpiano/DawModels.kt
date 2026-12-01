@@ -165,3 +165,65 @@ data class DawTrackState(
     val fxEnabled: BooleanArray = BooleanArray(8) { true },
     val fxParams: Array<FloatArray> = Array(8) { DawFx.defaultParamArray() }
 )
+
+/**
+ * Shared 1/2/3-tap detector supporting instant triple-tap while cleanly distinguishing
+ * single-tap, double-tap, long-press, and drag/marquee gestures.
+ */
+class MultiTapDetector(
+    private val onSingleTap: (Float, Float) -> Unit,
+    private val onDoubleTap: (Float, Float) -> Unit,
+    private val onTripleTap: (Float, Float) -> Unit
+) {
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var tapCount = 0
+    private var lastTapUpMs = 0L
+    private var lastX = 0f
+    private var lastY = 0f
+    private var cancelled = false
+    private var pendingRunnable: Runnable? = null
+
+    fun cancel() {
+        cancelled = true
+        tapCount = 0
+        pendingRunnable?.let { handler.removeCallbacks(it) }
+        pendingRunnable = null
+    }
+
+    fun onDown(x: Float, y: Float) {
+        cancelled = false
+        pendingRunnable?.let { handler.removeCallbacks(it) }
+        pendingRunnable = null
+        val now = android.os.SystemClock.uptimeMillis()
+        val dist = kotlin.math.hypot(x - lastX, y - lastY)
+        tapCount = if (now - lastTapUpMs <= 300L && dist <= 72f) tapCount + 1 else 1
+        lastX = x
+        lastY = y
+    }
+
+    fun onMovePastSlop() {
+        if (!cancelled) cancel()
+    }
+
+    fun onUp(x: Float, y: Float) {
+        if (cancelled || tapCount <= 0) return
+        val count = tapCount
+        lastTapUpMs = android.os.SystemClock.uptimeMillis()
+        lastX = x
+        lastY = y
+        if (count >= 3) {
+            tapCount = 0
+            onTripleTap(x, y)
+            return
+        }
+        val run = Runnable {
+            pendingRunnable = null
+            val finalCount = tapCount
+            tapCount = 0
+            if (finalCount == 1) onSingleTap(x, y)
+            else if (finalCount == 2) onDoubleTap(x, y)
+        }
+        pendingRunnable = run
+        handler.postDelayed(run, 250L)
+    }
+}

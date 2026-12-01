@@ -1254,8 +1254,10 @@ class MainActivity : AppCompatActivity() {
         ))
 
         addSection("Track View (Arrangement)", listOf(
-            "Tap a clip: select or deselect it (tap multiple clips or drag on empty space to draw a selection rectangle).",
-            "Double-tap a clip: open it in Piano Roll. Double-tap empty space: clear selection.",
+            "Single tap a clip: select it (clears previous selection; tap again to deselect).",
+            "Double tap a clip: multi-select multiple clips. Double tap empty space: clear selection.",
+            "Triple tap a clip: open that clip in Piano Roll.",
+            "Drag on empty space: draw a selection rectangle to select multiple clips.",
             "Long-tap a clip: Open in Piano Roll, Quantize MIDI, Split Clip Here, Merge Adjacent Clips, Copy, Cut, Duplicate, Delete, or Clear Selection.",
             "Long-tap empty space: Create New Clip, Paste Clips, Duplicate Track, or Set Start/End.",
             "Drag selected clip body to move all selected clips; drag start/end handles to resize.",
@@ -1264,10 +1266,11 @@ class MainActivity : AppCompatActivity() {
         ))
 
         addSection("Piano Roll & Automation", listOf(
-            "Tap empty grid: insert a note at the selected Grid size and preview it.",
-            "Drag on empty grid: draw a selection rectangle to select multiple notes.",
-            "Tap an existing note: toggle selection (supports multi-selection); tap left piano keys to preview pitch.",
-            "Double-tap a note: delete it. Double-tap empty grid: clear note selection.",
+            "Single tap empty grid: insert a note at the selected Grid size and preview it.",
+            "Single tap a note: select it (clears previous selection; tap again to deselect).",
+            "Double tap a note: multi-select multiple notes. Double tap empty grid: clear note selection.",
+            "Triple tap a note: delete that note.",
+            "Drag on empty grid: draw a selection rectangle to select multiple notes; tap left piano keys to preview pitch.",
             "Long-tap grid or notes: Copy Selected, Cut Selected, Duplicate Selected, Paste Notes, Delete Selected, Select All in Clip, or Clear Selection.",
             "Drag selected note body to move all selected notes; drag left/right edges to resize start or length.",
             "Two-finger drag pans; pinch or tap − / + buttons to zoom horizontally; tap Notes / Auto to draw Parameter Automation."

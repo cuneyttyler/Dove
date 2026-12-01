@@ -538,6 +538,17 @@ class PianoRollView @JvmOverloads constructor(
         return null
     }
 
+    private val multiTapDetector = MultiTapDetector(
+        onSingleTap = { x, y -> if (!automationMode) handleSingleTapNote(x, y) },
+        onDoubleTap = { x, y -> if (!automationMode) handleDoubleTapMultiSelect(x, y) },
+        onTripleTap = { x, y -> if (!automationMode) handleTripleTapRemove(x, y) }
+    )
+
+    override fun onDetachedFromWindow() {
+        multiTapDetector.cancel()
+        super.onDetachedFromWindow()
+    }
+
     private fun handleSingleTapNote(x: Float, y: Float) {
         if (y < headerH) return
         val t = track ?: return
@@ -552,14 +563,15 @@ class PianoRollView @JvmOverloads constructor(
             return
         }
 
-        // Single tap on an existing note toggles its selection (selects unselected, deselects selected)
+        // Single tap on an existing note replaces previous selection (or deselects if it was the only selected note)
         val hit = findNoteHitWithEdge(x, y)
         if (hit != null) {
             val (clip, key, _) = hit
             val noteId = Pair(clip.id, key)
-            if (noteId in selectedNotes) {
+            if (selectedNotes.size == 1 && noteId in selectedNotes) {
                 selectedNotes.remove(noteId)
             } else {
+                selectedNotes.clear()
                 selectedClipId = clip.id
                 selectedNotes.add(noteId)
                 onClipSelectionChanged?.invoke(clip)
@@ -604,8 +616,30 @@ class PianoRollView @JvmOverloads constructor(
         invalidate()
     }
 
-    private fun handleDoubleTapRemove(x: Float, y: Float) {
-        if (y < headerH) return
+    private fun handleDoubleTapMultiSelect(x: Float, y: Float) {
+        if (y < headerH || x < keyRulerWidth) return
+        val t = track ?: return
+        val hit = findNoteHitWithEdge(x, y)
+        if (hit == null) {
+            selectedNotes.clear()
+            invalidate()
+            return
+        }
+        val (clip, key, _) = hit
+        val noteId = Pair(clip.id, key)
+        if (noteId in selectedNotes) {
+            selectedNotes.remove(noteId)
+        } else {
+            selectedClipId = clip.id
+            selectedNotes.add(noteId)
+            onClipSelectionChanged?.invoke(clip)
+            previewNote(t.index, key.second)
+        }
+        invalidate()
+    }
+
+    private fun handleTripleTapRemove(x: Float, y: Float) {
+        if (y < headerH || x < keyRulerWidth) return
         val hit = findNoteHitWithEdge(x, y)
         if (hit == null) {
             selectedNotes.clear()
@@ -624,22 +658,9 @@ class PianoRollView @JvmOverloads constructor(
     private val noteGestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent): Boolean = true
 
-        override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-            if (!automationMode) {
-                handleSingleTapNote(e.x, e.y)
-            }
-            return true
-        }
-
-        override fun onDoubleTap(e: MotionEvent): Boolean {
-            if (!automationMode) {
-                handleDoubleTapRemove(e.x, e.y)
-            }
-            return true
-        }
-
         override fun onLongPress(e: MotionEvent) {
             if (automationMode || activeDragMode != DragMode.NONE || headerTouchActive || touchMovedPastSlop || e.y < headerH) return
+            multiTapDetector.cancel()
             val hit = findNoteHitWithEdge(e.x, e.y)
             if (hit != null) {
                 val (clip, key, _) = hit
@@ -733,6 +754,7 @@ class PianoRollView @JvmOverloads constructor(
     override fun onTouchEvent(event: MotionEvent): Boolean {
         scaleDetector.onTouchEvent(event)
         if (event.pointerCount >= 2) {
+            multiTapDetector.cancel()
             activeDragMode = DragMode.NONE
             candidateDragMode = DragMode.NONE
             candidateClip = null
@@ -761,7 +783,10 @@ class PianoRollView @JvmOverloads constructor(
         val t = track ?: return false
         val gridLeft = if (automationMode) 0f else keyRulerWidth
         val cellW = cellWidthPx()
-        if (handleTimerTouchEvent(event, gridLeft, cellW)) return true
+        if (handleTimerTouchEvent(event, gridLeft, cellW)) {
+            multiTapDetector.cancel()
+            return true
+        }
         if (!automationMode) {
             val cellH = rowHeightPx()
             when (event.actionMasked) {
@@ -794,11 +819,13 @@ class PianoRollView @JvmOverloads constructor(
                         marqueeCurX = event.x
                         marqueeCurY = event.y
                     }
+                    multiTapDetector.onDown(event.x, event.y)
                 }
                 MotionEvent.ACTION_MOVE -> {
                     if (kotlin.math.hypot(event.x - touchDownX, event.y - touchDownY) > 8f) {
                         touchMovedPastSlop = true
                         noteGestureDetector.setIsLongpressEnabled(false)
+                        multiTapDetector.onMovePastSlop()
                     }
                     if (marqueeActive) {
                         val dist = kotlin.math.hypot(event.x - marqueeStartX, event.y - marqueeStartY)
@@ -931,6 +958,7 @@ class PianoRollView @JvmOverloads constructor(
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     isTwoFingerPanning = false
                     if (marqueeDrawing) {
+                        multiTapDetector.cancel()
                         marqueeActive = false
                         marqueeDrawing = false
                         parent?.requestDisallowInterceptTouchEvent(false)
@@ -941,6 +969,7 @@ class PianoRollView @JvmOverloads constructor(
                     }
                     marqueeActive = false
                     if (activeDragMode != DragMode.NONE) {
+                        multiTapDetector.cancel()
                         activeDragMode = DragMode.NONE
                         candidateDragMode = DragMode.NONE
                         candidateClip = null
@@ -955,6 +984,11 @@ class PianoRollView @JvmOverloads constructor(
                     candidateDragMode = DragMode.NONE
                     candidateClip = null
                     candidateKey = null
+                    if (event.actionMasked == MotionEvent.ACTION_UP) {
+                        multiTapDetector.onUp(event.x, event.y)
+                    } else {
+                        multiTapDetector.cancel()
+                    }
                 }
             }
             return noteGestureDetector.onTouchEvent(event)

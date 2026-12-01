@@ -168,6 +168,73 @@ class ArrangementView @JvmOverloads constructor(
         }
     })
 
+    private val multiTapDetector = MultiTapDetector(
+        onSingleTap = { x, y -> handleClipTap(x, y, multiSelect = false) },
+        onDoubleTap = { x, y -> handleClipTap(x, y, multiSelect = true) },
+        onTripleTap = { x, y -> handleClipTripleTap(x, y) }
+    )
+
+    private fun handleClipTap(x: Float, y: Float, multiSelect: Boolean) {
+        if (y < headerH) return
+        val trackPos = trackAtY(y)
+        if (trackPos !in tracks.indices) return
+        val step = stepAtX(x)
+        val clip = findClipAt(trackPos, step)
+        selectedPos = trackPos
+        if (clip != null) {
+            if (multiSelect) {
+                if (clip.id in selectedClipIds) {
+                    selectedClipIds.remove(clip.id)
+                    selectedClipId = selectedClipIds.lastOrNull()
+                } else {
+                    selectedClipIds.add(clip.id)
+                    selectedClipId = clip.id
+                }
+            } else {
+                if (selectedClipIds.size == 1 && clip.id in selectedClipIds) {
+                    selectedClipIds.clear()
+                    selectedClipId = null
+                } else {
+                    selectedClipIds.clear()
+                    selectedClipIds.add(clip.id)
+                    selectedClipId = clip.id
+                }
+            }
+        } else {
+            selectedClipIds.clear()
+            selectedClipId = null
+        }
+        val focusedClip = selectedClipId?.let { id ->
+            tracks.getOrNull(trackPos)?.clips?.firstOrNull { it.id == id }
+        }
+        onSelectionChanged?.invoke(trackPos, focusedClip)
+        invalidate()
+    }
+
+    private fun handleClipTripleTap(x: Float, y: Float) {
+        if (y < headerH) return
+        val trackPos = trackAtY(y)
+        if (trackPos !in tracks.indices) return
+        val existing = findClipAt(trackPos, stepAtX(x))
+        if (existing != null) {
+            selectedPos = trackPos
+            selectedClipIds.clear()
+            selectedClipIds.add(existing.id)
+            selectedClipId = existing.id
+            onClipOpenRequested?.invoke(trackPos, existing)
+        } else {
+            selectedClipIds.clear()
+            selectedClipId = null
+            onSelectionChanged?.invoke(trackPos, null)
+        }
+        invalidate()
+    }
+
+    override fun onDetachedFromWindow() {
+        multiTapDetector.cancel()
+        super.onDetachedFromWindow()
+    }
+
     private val gestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent): Boolean = true
 
@@ -185,55 +252,9 @@ class ArrangementView @JvmOverloads constructor(
             return true
         }
 
-        override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-            if (isTwoFingerPanning || e.y < headerH) return true
-            val trackPos = trackAtY(e.y)
-            if (trackPos !in tracks.indices) return true
-            val step = stepAtX(e.x)
-            val clip = findClipAt(trackPos, step)
-            selectedPos = trackPos
-            if (clip != null) {
-                if (clip.id in selectedClipIds) {
-                    selectedClipIds.remove(clip.id)
-                    selectedClipId = selectedClipIds.lastOrNull()
-                } else {
-                    selectedClipIds.add(clip.id)
-                    selectedClipId = clip.id
-                }
-            } else {
-                selectedClipIds.clear()
-                selectedClipId = null
-            }
-            val focusedClip = selectedClipId?.let { id ->
-                tracks.getOrNull(trackPos)?.clips?.firstOrNull { it.id == id }
-            }
-            onSelectionChanged?.invoke(trackPos, focusedClip)
-            invalidate()
-            return true
-        }
-
-        override fun onDoubleTap(e: MotionEvent): Boolean {
-            if (e.y < headerH) return true
-            val trackPos = trackAtY(e.y)
-            if (trackPos !in tracks.indices) return true
-            val step = stepAtX(e.x)
-            val existing = findClipAt(trackPos, step)
-            if (existing != null) {
-                selectedPos = trackPos
-                selectedClipIds.add(existing.id)
-                selectedClipId = existing.id
-                onClipOpenRequested?.invoke(trackPos, existing)
-            } else {
-                selectedClipIds.clear()
-                selectedClipId = null
-                onSelectionChanged?.invoke(trackPos, null)
-            }
-            invalidate()
-            return true
-        }
-
         override fun onLongPress(e: MotionEvent) {
             if (isTwoFingerPanning || activeClipDragMode != ClipDragMode.NONE || headerTouchActive || touchMovedPastSlop || e.y < headerH) return
+            multiTapDetector.cancel()
             val trackPos = trackAtY(e.y)
             if (trackPos !in tracks.indices) return
             val step = stepAtX(e.x)
@@ -420,6 +441,7 @@ class ArrangementView @JvmOverloads constructor(
         scaleDetector.onTouchEvent(event)
 
         if (event.pointerCount >= 2) {
+            multiTapDetector.cancel()
             draggingRangeMarker = 0
             headerTouchActive = false
             didDragRangeMarker = false
@@ -455,6 +477,7 @@ class ArrangementView @JvmOverloads constructor(
                 touchMovedPastSlop = false
                 gestureDetector.setIsLongpressEnabled(true)
                 if (event.y <= headerH + 14f) {
+                    multiTapDetector.cancel()
                     val sX = rangeStartStep * stepW - scrollX
                     val eX = rangeEndStep * stepW - scrollX
                     val hitStart = event.x in (sX - 18f)..(sX + 36f)
@@ -492,11 +515,13 @@ class ArrangementView @JvmOverloads constructor(
                     marqueeCurX = event.x
                     marqueeCurY = event.y
                 }
+                multiTapDetector.onDown(event.x, event.y)
             }
             MotionEvent.ACTION_MOVE -> {
                 if (kotlin.math.hypot(event.x - touchDownX, event.y - touchDownY) > 8f) {
                     touchMovedPastSlop = true
                     gestureDetector.setIsLongpressEnabled(false)
+                    multiTapDetector.onMovePastSlop()
                 }
                 if (headerTouchActive) {
                     if (draggingRangeMarker != 0) {
@@ -622,6 +647,7 @@ class ArrangementView @JvmOverloads constructor(
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 isTwoFingerPanning = false
                 if (marqueeDrawing) {
+                    multiTapDetector.cancel()
                     marqueeActive = false
                     marqueeDrawing = false
                     parent?.requestDisallowInterceptTouchEvent(false)
@@ -634,6 +660,7 @@ class ArrangementView @JvmOverloads constructor(
                 }
                 marqueeActive = false
                 if (headerTouchActive) {
+                    multiTapDetector.cancel()
                     val wasDrag = didDragRangeMarker
                     val wasMarker = draggingRangeMarker
                     headerTouchActive = false
@@ -652,6 +679,7 @@ class ArrangementView @JvmOverloads constructor(
                     return true
                 }
                 if (activeClipDragMode != ClipDragMode.NONE) {
+                    multiTapDetector.cancel()
                     val touchedTracks = clipDragSnapshots.map { it.track.index }.toSet()
                     activeClipDragMode = ClipDragMode.NONE
                     candClipDragMode = ClipDragMode.NONE
@@ -664,6 +692,11 @@ class ArrangementView @JvmOverloads constructor(
                 }
                 candClipDragMode = ClipDragMode.NONE
                 candDragClip = null
+                if (event.actionMasked == MotionEvent.ACTION_UP) {
+                    multiTapDetector.onUp(event.x, event.y)
+                } else {
+                    multiTapDetector.cancel()
+                }
             }
         }
 
