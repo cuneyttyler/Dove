@@ -1144,6 +1144,95 @@ class MainActivity : AppCompatActivity() {
         Toast.makeText(this, "Saved: ${file.name}", Toast.LENGTH_SHORT).show()
     }
 
+    private fun showHelpDialog() {
+        val outer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(36, 24, 36, 16)
+        }
+        outer.addView(TextView(this).apply {
+            text = "Dove DAW — Controls & Usage Guide"
+            textSize = 18f
+            setTextColor(Color.parseColor("#38BDF8"))
+            setPadding(0, 0, 0, 12)
+        })
+
+        val scroll = ScrollView(this)
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+        fun addSection(title: String, lines: List<String>) {
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(16, 12, 16, 12)
+                background = pillDrawable("#171E2B", "#283244", 10f)
+            }
+            card.addView(TextView(this).apply {
+                text = title
+                textSize = 14f
+                setTextColor(Color.parseColor("#F59E0B"))
+                setPadding(0, 0, 0, 6)
+            })
+            for (line in lines) {
+                card.addView(TextView(this).apply {
+                    text = "• $line"
+                    textSize = 12.5f
+                    setTextColor(Color.parseColor("#E2E8F0"))
+                    setPadding(0, 2, 0, 4)
+                })
+            }
+            content.addView(card, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = 10 })
+        }
+
+        addSection("Timer Ruler (Track View & Piano Roll)", listOf(
+            "Tap anywhere on the timer bar to move the playhead to that position.",
+            "Drag the S (Start) or E (End) flag to move loop range markers.",
+            "Bar numbers (1, 2, 3...) scale cleanly as you zoom in or out."
+        ))
+
+        addSection("Track View (Arrangement)", listOf(
+            "Tap a part: select or deselect it (tap multiple parts to multi-select).",
+            "Double-tap a part: open it in Piano Roll. Double-tap empty space: clear selection.",
+            "Long-tap a part: Open in Piano Roll, Quantize MIDI, Split Part Here, Merge Adjacent Parts, Copy, Cut, Duplicate, Delete, or Clear Selection.",
+            "Long-tap empty space: Create New Clip, Paste Parts, Duplicate Track, or Set Start/End.",
+            "Drag selected part body to move all selected parts; drag start/end handles to resize.",
+            "Two-finger drag pans; pinch or tap − / + buttons to zoom in and out.",
+            "Use the Grid & Use Snap / No Snap selectors to toggle grid snapping."
+        ))
+
+        addSection("Piano Roll & Automation", listOf(
+            "Tap empty grid: insert a note at the selected Grid size and preview it.",
+            "Tap an existing note: toggle selection (supports multi-selection); tap left piano keys to preview pitch.",
+            "Double-tap a note: delete it. Double-tap empty grid: clear note selection.",
+            "Long-tap grid or notes: Copy Selected, Cut Selected, Duplicate Selected, Paste Notes, Delete Selected, Select All in Clip, or Clear Selection.",
+            "Drag selected note body to move all selected notes; drag left/right edges to resize start or length.",
+            "Pinch or tap − / + buttons to zoom horizontally; tap Notes / Auto to draw Parameter Automation."
+        ))
+
+        addSection("Browser, Mixer, Synth VST & FX", listOf(
+            "Tap + or drag an Instrument/FX from the left Browser onto tracks (or MASTER BUS for master FX).",
+            "Drag knobs or track sliders to adjust values; long-tap a knob or slider (without moving) to assign Modulation or Automation.",
+            "PolySynth LFO 1/2 include an Amount knob plus Sync ON/OFF with 4 .. 1/32 rate divisions.",
+            "Echo, Chorus, Flanger, and Arpeggiator support Sync ON/OFF and 4 .. 1/32 tempo divisions."
+        ))
+
+        addSection("Transport, Undo & Projects", listOf(
+            "Undo (↶) / Redo (↷) steps backward or forward across track, part, note, synth, FX, and automation edits.",
+            "Tap Play + Rec to record live from the bottom keyboard or USB/Bluetooth MIDI (bars extend dynamically as you play).",
+            "Save Project saves directly when editing an existing saved project; Save As... asks for a new project name.",
+            "Open Project... opens Dove's saved projects folder directly with one-tap loading."
+        ))
+
+        scroll.addView(content)
+        outer.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 520))
+
+        showThemedDialog(
+            AlertDialog.Builder(this)
+                .setView(outer)
+                .setPositiveButton("Close", null)
+        )
+    }
+
     private fun showSaveAsDialog() {
         val input = EditText(this).apply {
             setText(currentProjectName)
@@ -1455,6 +1544,7 @@ class MainActivity : AppCompatActivity() {
             popup.menu.add(0, 5, 3, "Save As...")
             popup.menu.add(0, 3, 4, "Open Project...")
             popup.menu.add(0, 4, 5, "Export Audio (WAV)...")
+            popup.menu.add(0, 6, 6, "Help / Controls Guide...")
             popup.setOnMenuItemClickListener { item ->
                 when (item.itemId) {
                     1 -> showStartupProjectDialog()
@@ -1462,6 +1552,7 @@ class MainActivity : AppCompatActivity() {
                     5 -> showSaveAsDialog()
                     3 -> showOpenProjectDialog()
                     4 -> showExportDialog()
+                    6 -> showHelpDialog()
                 }
                 true
             }
