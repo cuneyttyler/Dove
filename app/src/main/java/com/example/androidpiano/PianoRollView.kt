@@ -9,6 +9,7 @@ import android.os.Looper
 import android.util.AttributeSet
 import android.view.GestureDetector
 import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.View
 
 class PianoRollView @JvmOverloads constructor(
@@ -33,6 +34,11 @@ class PianoRollView @JvmOverloads constructor(
             field = value.coerceIn(1, 16)
             invalidate()
         }
+    var useSnap: Boolean = true
+        set(value) {
+            field = value
+            invalidate()
+        }
 
     var automationMode = false
         set(value) {
@@ -45,7 +51,7 @@ class PianoRollView @JvmOverloads constructor(
             if (followPlayhead && value >= 0f && width > 0) {
                 val gridLeft = if (automationMode) 0f else keyRulerWidth
                 val gridW = (width - gridLeft).coerceAtLeast(1f)
-                val cellW = (gridW / 64f).coerceAtLeast(18f)
+                val cellW = cellWidthPx()
                 val px = (value / 0.25f) * cellW - scrollX
                 if (px > gridW * 0.8f || px < 0f) {
                     scrollX = ((value / 0.25f) * cellW - gridW * 0.65f).coerceAtLeast(0f)
@@ -64,6 +70,7 @@ class PianoRollView @JvmOverloads constructor(
     private var track: DawTrackState? = null
     private var scrollX = 0f
     private var scrollY = -1f
+    private var zoomXFactor = 1.0f
     private val minMidi = 24     // C1
     private val maxMidi = 108    // C8
     private val totalRows = maxMidi - minMidi + 1 // 85 keys across 7 octaves
@@ -97,11 +104,28 @@ class PianoRollView @JvmOverloads constructor(
         return ((rawMax + 15) / 16) * 16
     }
 
+    fun zoomBy(factor: Float) {
+        val oldCellW = cellWidthPx()
+        zoomXFactor = (zoomXFactor * factor).coerceIn(0.18f, 3.5f)
+        val newCellW = cellWidthPx()
+        if (oldCellW > 0f) {
+            scrollX = (scrollX * (newCellW / oldCellW)).coerceAtLeast(0f)
+        }
+        invalidate()
+    }
+
     private fun cellWidthPx(): Float {
         val gridLeft = if (automationMode) 0f else keyRulerWidth
         val gridW = (width - gridLeft).coerceAtLeast(1f)
-        return (gridW / 64f).coerceAtLeast(18f)
+        return ((gridW / 64f) * zoomXFactor).coerceAtLeast(4f)
     }
+
+    private val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        override fun onScale(detector: ScaleGestureDetector): Boolean {
+            zoomBy(detector.scaleFactor)
+            return true
+        }
+    })
 
     private val bgPaint = Paint().apply { color = Color.parseColor("#0B0E14") }
     private val selRegionPaint = Paint().apply { color = Color.argb(28, 56, 189, 248) }
@@ -396,13 +420,21 @@ class PianoRollView @JvmOverloads constructor(
         val rEndX = gridLeft + rangeEndStep * cellW - scrollX
         canvas.drawRect(rStartX.coerceIn(gridLeft, w), 0f, rEndX.coerceIn(gridLeft, w), 12f, rangeSpanPaint)
 
+        val barW = cellW * 16f
+        val barLabelStep = when {
+            barW < 36f -> 4
+            barW < 64f -> 2
+            else -> 1
+        }
         for (s in firstVisStep..lastVisStep) {
             val x = gridLeft + s * cellW - scrollX
             if (x < gridLeft - 60f || x > w + 20f) continue
             if (s % 16 == 0) {
                 canvas.drawLine(x, 0f, x, headerH, barPaint)
-                canvas.drawText("Bar ${(s / 16) + 1}", x + 6f, 30f, headerTextPaint)
-            } else if (s % 4 == 0) {
+                if ((s / 16) % barLabelStep == 0) {
+                    canvas.drawText("${(s / 16) + 1}", x + 6f, 30f, headerTextPaint)
+                }
+            } else if (s % 4 == 0 && barW >= 40f) {
                 canvas.drawLine(x, headerH * 0.55f, x, headerH, beatPaint)
             }
         }
@@ -507,7 +539,7 @@ class PianoRollView @JvmOverloads constructor(
 
         val cellW = cellWidthPx()
         val rawStep = (((x - gridLeft) + scrollX) / cellW).toInt().coerceAtLeast(0)
-        val step = (rawStep / gridSteps) * gridSteps
+        val step = if (useSnap) (rawStep / gridSteps) * gridSteps else rawStep
         val currentSel = t.clips.firstOrNull { it.id == selectedClipId }
         val clickedClip = t.clips.firstOrNull { step >= it.startStep && step < it.startStep + it.lengthSteps }
 
@@ -532,7 +564,7 @@ class PianoRollView @JvmOverloads constructor(
         val relStep = step - targetClip.startStep
         val key = Pair(relStep, note)
         targetClip.notes.add(key)
-        targetClip.noteLengths[key] = gridSteps.coerceAtLeast(1)
+        targetClip.noteLengths[key] = if (useSnap) gridSteps.coerceAtLeast(1) else 1
         selectedNotes.clear()
         selectedNotes.add(Pair(targetClip.id, key))
         previewNote(t.index, note)
@@ -541,7 +573,13 @@ class PianoRollView @JvmOverloads constructor(
     }
 
     private fun handleDoubleTapRemove(x: Float, y: Float) {
-        val hit = findNoteHitWithEdge(x, y) ?: return
+        if (y < headerH) return
+        val hit = findNoteHitWithEdge(x, y)
+        if (hit == null) {
+            selectedNotes.clear()
+            invalidate()
+            return
+        }
         val (clip, key, _) = hit
         onBeforeTouchMutate?.invoke()
         clip.notes.remove(key)
@@ -580,7 +618,7 @@ class PianoRollView @JvmOverloads constructor(
             }
             val cellW = cellWidthPx()
             val tappedStep = ((((e.x - keyRulerWidth).coerceAtLeast(0f)) + scrollX) / cellW).toInt().coerceAtLeast(0)
-            onLongTapMenuRequested?.invoke(e.x, e.y, (tappedStep / gridSteps) * gridSteps)
+            onLongTapMenuRequested?.invoke(e.x, e.y, if (useSnap) (tappedStep / gridSteps) * gridSteps else tappedStep)
         }
 
         override fun onScroll(e1: MotionEvent?, e2: MotionEvent, distanceX: Float, distanceY: Float): Boolean {
@@ -624,7 +662,7 @@ class PianoRollView @JvmOverloads constructor(
                         }
                         if (didDragRangeMarker) {
                             val rawStep = ((event.x - gridLeft + scrollX) / cellW)
-                            val step = (kotlin.math.round(rawStep / 4f) * 4).toInt().coerceAtLeast(0)
+                            val step = if (useSnap) (kotlin.math.round(rawStep / 4f) * 4).toInt().coerceAtLeast(0) else kotlin.math.round(rawStep).toInt().coerceAtLeast(0)
                             if (draggingRangeMarker == 1) {
                                 rangeStartStep = step.coerceIn(0, rangeEndStep - 4)
                             } else {
@@ -661,6 +699,16 @@ class PianoRollView @JvmOverloads constructor(
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        scaleDetector.onTouchEvent(event)
+        if (event.pointerCount >= 2) {
+            activeDragMode = DragMode.NONE
+            candidateDragMode = DragMode.NONE
+            candidateClip = null
+            candidateKey = null
+            headerTouchActive = false
+            draggingRangeMarker = 0
+            return true
+        }
         val t = track ?: return false
         val gridLeft = if (automationMode) 0f else keyRulerWidth
         val cellW = cellWidthPx()
@@ -714,7 +762,8 @@ class PianoRollView @JvmOverloads constructor(
                         if (activeDragMode == DragMode.RESIZE_END) {
                             val stepAtFinger = (((event.x - gridLeft) + scrollX) / cellW).toInt()
                             val deltaSteps = stepAtFinger - dragDownStep
-                            val snappedDelta = Math.round(deltaSteps.toFloat() / gridSteps) * gridSteps
+                            val snapUnit = if (useSnap) gridSteps else 1
+                            val snappedDelta = Math.round(deltaSteps.toFloat() / snapUnit) * snapUnit
                             for (snap in dragSnapshots) {
                                 val newLen = (snap.origLen + snappedDelta).coerceAtLeast(1)
                                 snap.clip.noteLengths[snap.origKey] = newLen
@@ -726,7 +775,8 @@ class PianoRollView @JvmOverloads constructor(
                         } else if (activeDragMode == DragMode.RESIZE_START) {
                             val stepAtFinger = (((event.x - gridLeft) + scrollX) / cellW).toInt()
                             val deltaSteps = stepAtFinger - dragDownStep
-                            val snappedDelta = Math.round(deltaSteps.toFloat() / gridSteps) * gridSteps
+                            val snapUnit = if (useSnap) gridSteps else 1
+                            val snappedDelta = Math.round(deltaSteps.toFloat() / snapUnit) * snapUnit
 
                             for ((clip, curKey) in currentActiveKeys) {
                                 clip.notes.remove(curKey)
@@ -751,7 +801,8 @@ class PianoRollView @JvmOverloads constructor(
                             val curStep = (((event.x - gridLeft) + scrollX) / cellW).toInt()
                             val curNote = maxMidi - ((event.y - headerH + scrollY) / cellH).toInt().coerceIn(0, totalRows - 1)
                             val rawDStep = curStep - dragDownStep
-                            var dStep = Math.round(rawDStep.toFloat() / gridSteps) * gridSteps
+                            val snapUnit = if (useSnap) gridSteps else 1
+                            var dStep = Math.round(rawDStep.toFloat() / snapUnit) * snapUnit
                             var dPitch = curNote - dragDownNote
 
                             for (snap in dragSnapshots) {

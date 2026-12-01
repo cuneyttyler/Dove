@@ -56,6 +56,8 @@ class ArrangementView @JvmOverloads constructor(
     var followPlayhead: Boolean = false
     var gridStepSize: Int = 16 // 4=1/4 bar, 8=1/2 bar, 16=1 bar, 32=2 bars
         set(v) { field = v.coerceIn(4, 32); invalidate() }
+    var useSnap: Boolean = true
+        set(v) { field = v; invalidate() }
     var rangeStartStep: Int = 0
         set(v) { field = v.coerceIn(0, (rangeEndStep - 4).coerceAtLeast(0)); invalidate() }
     var rangeEndStep: Int = 64
@@ -64,7 +66,7 @@ class ArrangementView @JvmOverloads constructor(
     var onSelectionChanged: ((trackPos: Int, clip: DawClip?) -> Unit)? = null
     var onClipOpenRequested: ((trackPos: Int, clip: DawClip) -> Unit)? = null
     var onCreateClipRequested: ((trackPos: Int, startStep: Int, lengthSteps: Int) -> DawClip?)? = null
-    var onClipLongPressed: ((trackPos: Int, clip: DawClip, touchX: Float, touchY: Float) -> Unit)? = null
+    var onClipLongPressed: ((trackPos: Int, clip: DawClip, touchX: Float, touchY: Float, splitStep: Int) -> Unit)? = null
     var onEmptyLongPressed: ((trackPos: Int, snappedStep: Int, touchX: Float, touchY: Float) -> Unit)? = null
     var onRangeChanged: ((startStep: Int, endStep: Int) -> Unit)? = null
     var onPlayheadSeek: ((beat: Float) -> Unit)? = null
@@ -133,8 +135,8 @@ class ArrangementView @JvmOverloads constructor(
     private val clipRect = RectF()
 
     fun zoomBy(factor: Float) {
-        barWidthPx = (barWidthPx * factor).coerceIn(85f, 480f)
-        rowHeightPx = (rowHeightPx * factor).coerceIn(80f, 200f)
+        barWidthPx = (barWidthPx * factor).coerceIn(22f, 520f)
+        rowHeightPx = (rowHeightPx * factor).coerceIn(54f, 220f)
         clampScroll()
         invalidate()
     }
@@ -147,7 +149,7 @@ class ArrangementView @JvmOverloads constructor(
 
     private val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScale(detector: ScaleGestureDetector): Boolean {
-            barWidthPx = (barWidthPx * detector.scaleFactor).coerceIn(85f, 480f)
+            barWidthPx = (barWidthPx * detector.scaleFactor).coerceIn(22f, 520f)
             clampScroll()
             invalidate()
             return true
@@ -210,15 +212,9 @@ class ArrangementView @JvmOverloads constructor(
                 selectedClipId = existing.id
                 onClipOpenRequested?.invoke(trackPos, existing)
             } else {
-                val snapped = (step / gridStepSize) * gridStepSize
-                val created = onCreateClipRequested?.invoke(trackPos, snapped, gridStepSize)
-                if (created != null) {
-                    selectedPos = trackPos
-                    selectedClipIds.clear()
-                    selectedClipIds.add(created.id)
-                    selectedClipId = created.id
-                    onClipOpenRequested?.invoke(trackPos, created)
-                }
+                selectedClipIds.clear()
+                selectedClipId = null
+                onSelectionChanged?.invoke(trackPos, null)
             }
             invalidate()
             return true
@@ -234,9 +230,18 @@ class ArrangementView @JvmOverloads constructor(
             if (existing != null) {
                 selectedClipIds.add(existing.id)
                 selectedClipId = existing.id
-                onClipLongPressed?.invoke(trackPos, existing, e.x, e.y)
+                val splitStep = if (useSnap) {
+                    val gridSnapped = Math.round(step.toFloat() / gridStepSize) * gridStepSize
+                    if (gridSnapped > existing.startStep && gridSnapped < existing.startStep + existing.lengthSteps) {
+                        gridSnapped
+                    } else {
+                        val beatSnapped = Math.round(step.toFloat() / 4f) * 4
+                        if (beatSnapped > existing.startStep && beatSnapped < existing.startStep + existing.lengthSteps) beatSnapped else step
+                    }
+                } else step
+                onClipLongPressed?.invoke(trackPos, existing, e.x, e.y, splitStep)
             } else {
-                val snapped = (step / gridStepSize) * gridStepSize
+                val snapped = if (useSnap) (step / gridStepSize) * gridStepSize else step
                 onEmptyLongPressed?.invoke(trackPos, snapped, e.x, e.y)
             }
             invalidate()
@@ -320,11 +325,18 @@ class ArrangementView @JvmOverloads constructor(
         canvas.drawRect(rStartX.coerceIn(0f, w), 0f, rEndX.coerceIn(0f, w), 12f, rangeSpanPaint)
         val firstBar = (scrollX / barWidthPx).toInt().coerceAtLeast(0)
         val lastBar = ((scrollX + w) / barWidthPx).toInt() + 1
+        val barLabelStep = when {
+            barWidthPx < 36f -> 4
+            barWidthPx < 64f -> 2
+            else -> 1
+        }
         for (b in firstBar..lastBar) {
             val x = b * barWidthPx - scrollX
             if (x < -barWidthPx || x > w) continue
             canvas.drawLine(x, 0f, x, headerH, barLinePaint)
-            canvas.drawText("Bar ${b + 1}", x + 8f, 30f, textPaint)
+            if (b % barLabelStep == 0) {
+                canvas.drawText("${b + 1}", x + 6f, 30f, textPaint)
+            }
         }
 
         // Start Marker Flag & Line
@@ -350,7 +362,7 @@ class ArrangementView @JvmOverloads constructor(
 
     private fun beatSnappedStepAtX(x: Float): Int {
         val raw = ((x + scrollX) / (barWidthPx / 16f))
-        val snapped = Math.round(raw / 4f) * 4
+        val snapped = if (useSnap) (Math.round(raw / 4f) * 4) else Math.round(raw)
         return snapped.coerceAtLeast(0)
     }
 
@@ -487,7 +499,7 @@ class ArrangementView @JvmOverloads constructor(
                     }
                     if (activeClipDragMode != ClipDragMode.NONE) {
                         val curStep = ((event.x + scrollX) / stepW).toInt()
-                        val snapUnit = gridStepSize.coerceAtMost(4)
+                        val snapUnit = if (useSnap) gridStepSize else 1
                         val deltaSteps = Math.round((curStep - clipDragDownStep).toFloat() / snapUnit) * snapUnit
                         when (activeClipDragMode) {
                             ClipDragMode.MOVE -> {

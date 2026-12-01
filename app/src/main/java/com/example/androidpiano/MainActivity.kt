@@ -295,8 +295,23 @@ class MainActivity : AppCompatActivity() {
             override fun onNothingSelected(p: AdapterView<*>?) {}
         }
 
-        findViewById<Button>(R.id.btnZoomOut).setOnClickListener { arrangementView.zoomBy(0.82f) }
-        findViewById<Button>(R.id.btnZoomIn).setOnClickListener { arrangementView.zoomBy(1.22f) }
+        val trackSnapSpinner = findViewById<Spinner>(R.id.spinnerTrackSnap)
+        val snapLabels = listOf("Use Snap", "No Snap")
+        trackSnapSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, snapLabels)
+        trackSnapSpinner.setSelection(0)
+        trackSnapSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                arrangementView.useSnap = (pos == 0)
+            }
+            override fun onNothingSelected(p: AdapterView<*>?) {}
+        }
+
+        findViewById<Button>(R.id.btnZoomOut).setOnClickListener {
+            if (currentWorkspaceTab == 1) pianoRoll.zoomBy(0.75f) else arrangementView.zoomBy(0.75f)
+        }
+        findViewById<Button>(R.id.btnZoomIn).setOnClickListener {
+            if (currentWorkspaceTab == 1) pianoRoll.zoomBy(1.3f) else arrangementView.zoomBy(1.3f)
+        }
 
         arrangementView.onBeforeMutate = { pushUndoSnapshot() }
         arrangementView.onRangeChanged = { s, e ->
@@ -351,7 +366,7 @@ class MainActivity : AppCompatActivity() {
             } else null
         }
 
-        arrangementView.onClipLongPressed = { trackPos, clip, touchX, touchY ->
+        arrangementView.onClipLongPressed = { trackPos, clip, touchX, touchY, splitStep ->
             selectedClipId = clip.id
             val tCur = tracks.getOrNull(trackPos)
             if (tCur != null) {
@@ -364,19 +379,23 @@ class MainActivity : AppCompatActivity() {
             val count = selectedItems.size.coerceAtLeast(1)
             val targets = if (selectedItems.isNotEmpty()) selectedItems else listOf(trackPos to clip)
             val mergeRuns = findAdjacentMergeRuns(targets, clip, trackPos)
+            val canSplit = splitStep > clip.startStep && splitStep < clip.startStep + clip.lengthSteps
             val anchor = createMenuAnchor(touchX, touchY)
             val popup = PopupMenu(this, anchor)
             popup.menu.add(0, 1, 1, "Open in Piano Roll")
             popup.menu.add(0, 5, 2, if (count > 1) "Quantize MIDI ($count parts)..." else "Quantize MIDI...")
+            if (canSplit) {
+                popup.menu.add(0, 9, 3, "Split Part Here")
+            }
             if (mergeRuns.isNotEmpty()) {
                 val totalParts = mergeRuns.sumOf { it.second.size }
-                popup.menu.add(0, 8, 3, "Merge Adjacent Parts ($totalParts)")
+                popup.menu.add(0, 8, 4, "Merge Adjacent Parts ($totalParts)")
             }
-            popup.menu.add(0, 2, 4, if (count > 1) "Copy Selected ($count parts)" else "Copy Part")
-            popup.menu.add(0, 7, 5, if (count > 1) "Cut Selected ($count parts)" else "Cut Part")
-            popup.menu.add(0, 3, 6, if (count > 1) "Duplicate Selected ($count parts)" else "Duplicate Part")
-            popup.menu.add(0, 4, 7, if (count > 1) "Delete Selected ($count parts)" else "Delete Part")
-            if (count > 1) popup.menu.add(0, 6, 8, "Clear Selection")
+            popup.menu.add(0, 2, 5, if (count > 1) "Copy Selected ($count parts)" else "Copy Part")
+            popup.menu.add(0, 7, 6, if (count > 1) "Cut Selected ($count parts)" else "Cut Part")
+            popup.menu.add(0, 3, 7, if (count > 1) "Duplicate Selected ($count parts)" else "Duplicate Part")
+            popup.menu.add(0, 4, 8, if (count > 1) "Delete Selected ($count parts)" else "Delete Part")
+            if (count > 1) popup.menu.add(0, 6, 9, "Clear Selection")
             popup.setOnDismissListener { (anchor.parent as? android.view.ViewGroup)?.removeView(anchor) }
             popup.setOnMenuItemClickListener { item ->
                 val t = tracks.getOrNull(trackPos) ?: return@setOnMenuItemClickListener true
@@ -391,6 +410,7 @@ class MainActivity : AppCompatActivity() {
                         }
                         showQuantizeDialog(targetsWithTracks)
                     }
+                    9 -> splitClipAtStep(t, clip, splitStep)
                     8 -> mergeAdjacentPartRuns(mergeRuns, t)
                     2 -> {
                         copyClipsToClipboard(targets, clip)
@@ -1923,6 +1943,56 @@ class MainActivity : AppCompatActivity() {
         Toast.makeText(this, "Merged adjacent parts", Toast.LENGTH_SHORT).show()
     }
 
+    private fun splitClipAtStep(t: DawTrackState, clip: DawClip, splitStep: Int) {
+        val origStart = clip.startStep
+        val origEnd = clip.startStep + clip.lengthSteps
+        if (splitStep <= origStart || splitStep >= origEnd) return
+
+        pushUndoSnapshot()
+        val leftLen = splitStep - origStart
+        val rightLen = origEnd - splitStep
+        val leftNotes = mutableSetOf<Pair<Int, Int>>()
+        val leftLens = mutableMapOf<Pair<Int, Int>, Int>()
+        val rightNotes = mutableSetOf<Pair<Int, Int>>()
+        val rightLens = mutableMapOf<Pair<Int, Int>, Int>()
+
+        for ((relStep, midi) in clip.notes) {
+            val len = (clip.noteLengths[Pair(relStep, midi)] ?: 1).coerceAtLeast(1)
+            val absStart = origStart + relStep
+            val absEnd = absStart + len
+            if (absStart < splitStep) {
+                val keepLen = (minOf(absEnd, splitStep) - absStart).coerceAtLeast(1)
+                val lk = Pair(relStep, midi)
+                leftNotes.add(lk)
+                leftLens[lk] = keepLen
+                if (absEnd > splitStep) {
+                    val rk = Pair(0, midi)
+                    val remLen = (absEnd - splitStep).coerceAtLeast(1)
+                    rightNotes.add(rk)
+                    rightLens[rk] = remLen
+                }
+            } else {
+                val rk = Pair(absStart - splitStep, midi)
+                rightNotes.add(rk)
+                rightLens[rk] = len
+            }
+        }
+
+        t.clips.removeAll { it.id == clip.id }
+        val leftClip = DawClip(System.nanoTime(), origStart, leftLen, leftNotes, leftLens)
+        val rightClip = DawClip(System.nanoTime() + 1L, splitStep, rightLen, rightNotes, rightLens)
+        t.clips.add(leftClip)
+        t.clips.add(rightClip)
+        syncTrackToEngine(t)
+
+        arrangementView.tracks = tracks.toList()
+        arrangementView.setSingleClipSelection(rightClip.id)
+        selectedClipId = rightClip.id
+        pianoRoll.bindTrack(t, rightClip.id)
+        triggerAutosave()
+        Toast.makeText(this, "Split part", Toast.LENGTH_SHORT).show()
+    }
+
     private fun copyNotesToClipboard(selItems: List<Triple<DawClip, Pair<Int, Int>, Int>>) {
         val minAbs = selItems.minOf { (c, k, _) -> c.startStep + k.first }
         copiedNotes = selItems.map { (c, k, len) ->
@@ -2020,6 +2090,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnAutoToggle).text = "Notes"
         findViewById<Spinner>(R.id.spinnerAutoParam).visibility = View.GONE
         findViewById<Spinner>(R.id.spinnerRollGridSize).visibility = if (currentWorkspaceTab == 1) View.VISIBLE else View.GONE
+        findViewById<Spinner>(R.id.spinnerRollSnap).visibility = if (currentWorkspaceTab == 1) View.VISIBLE else View.GONE
         if (returnToPrevTab && workspaceTabBeforeAuto != 1) {
             showWorkspaceTab(workspaceTabBeforeAuto)
         }
@@ -2079,9 +2150,11 @@ class MainActivity : AppCompatActivity() {
         val tabFx = findViewById<Button>(R.id.tabFx)
         val autoSpin = findViewById<Spinner>(R.id.spinnerAutoParam)
         val rollGridSpin = findViewById<Spinner>(R.id.spinnerRollGridSize)
+        val rollSnapSpin = findViewById<Spinner>(R.id.spinnerRollSnap)
         val btnAuto = findViewById<Button>(R.id.btnAutoToggle)
         val btnClear = findViewById<Button>(R.id.btnClearRoll)
         val gridSpin = findViewById<Spinner>(R.id.spinnerGridSize)
+        val trackSnapSpin = findViewById<Spinner>(R.id.spinnerTrackSnap)
         val zoomOut = findViewById<Button>(R.id.btnZoomOut)
         val zoomIn = findViewById<Button>(R.id.btnZoomIn)
 
@@ -2091,9 +2164,11 @@ class MainActivity : AppCompatActivity() {
         fxScroll.visibility = if (which == 3) View.VISIBLE else View.GONE
 
         gridSpin.visibility = if (which == 0) View.VISIBLE else View.GONE
-        zoomOut.visibility = if (which == 0) View.VISIBLE else View.GONE
-        zoomIn.visibility = if (which == 0) View.VISIBLE else View.GONE
+        trackSnapSpin.visibility = if (which == 0) View.VISIBLE else View.GONE
+        zoomOut.visibility = if (which == 0 || which == 1) View.VISIBLE else View.GONE
+        zoomIn.visibility = if (which == 0 || which == 1) View.VISIBLE else View.GONE
         rollGridSpin.visibility = if (which == 1 && !pianoRoll.automationMode) View.VISIBLE else View.GONE
+        rollSnapSpin.visibility = if (which == 1 && !pianoRoll.automationMode) View.VISIBLE else View.GONE
         autoSpin.visibility = if (which == 1 && pianoRoll.automationMode) View.VISIBLE else View.GONE
         btnAuto.visibility = if (which == 1) View.VISIBLE else View.GONE
         btnClear.visibility = if (which == 1) View.VISIBLE else View.GONE
@@ -2115,6 +2190,7 @@ class MainActivity : AppCompatActivity() {
     private fun setupWorkspaceTabs() {
         val autoSpin = findViewById<Spinner>(R.id.spinnerAutoParam)
         val rollGridSpin = findViewById<Spinner>(R.id.spinnerRollGridSize)
+        val rollSnapSpin = findViewById<Spinner>(R.id.spinnerRollSnap)
         val btnAuto = findViewById<Button>(R.id.btnAutoToggle)
         val btnClear = findViewById<Button>(R.id.btnClearRoll)
 
@@ -2125,6 +2201,16 @@ class MainActivity : AppCompatActivity() {
         rollGridSpin.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
                 pianoRoll.gridSteps = rollGridVals[pos]
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+
+        val snapLabels = listOf("Use Snap", "No Snap")
+        rollSnapSpin.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, snapLabels)
+        rollSnapSpin.setSelection(0)
+        rollSnapSpin.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                pianoRoll.useSnap = (pos == 0)
             }
             override fun onNothingSelected(parent: AdapterView<*>?) {}
         }

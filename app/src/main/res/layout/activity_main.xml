@@ -352,6 +352,13 @@
                         android:layout_height="34dp"
                         android:backgroundTint="#38BDF8" />
 
+                    <Spinner
+                        android:id="@+id/spinnerTrackSnap"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:layout_marginStart="2dp"
+                        android:backgroundTint="#38BDF8" />
+
                     <Button
                         android:id="@+id/btnZoomOut"
                         android:layout_width="32dp"
@@ -378,6 +385,15 @@
                         android:id="@+id/spinnerRollGridSize"
                         android:layout_width="wrap_content"
                         android:layout_height="34dp"
+                        android:layout_marginStart="4dp"
+                        android:backgroundTint="#38BDF8"
+                        android:visibility="gone" />
+
+                    <Spinner
+                        android:id="@+id/spinnerRollSnap"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:layout_marginStart="2dp"
                         android:backgroundTint="#38BDF8"
                         android:visibility="gone" />
 
