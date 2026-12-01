@@ -191,6 +191,8 @@ object SynthPresets {
         AudioEngine.nativeSetSynthParam(t, 29, s.arpRateIdx.toFloat())
         AudioEngine.nativeSetSynthParam(t, 30, s.arpOctaves.toFloat())
         AudioEngine.nativeSetSynthParam(t, 31, s.arpGate)
+        AudioEngine.nativeSetSynthParam(t, 32, if (s.lfo1Enabled) 1f else 0f)
+        AudioEngine.nativeSetSynthParam(t, 33, if (s.lfo2Enabled) 1f else 0f)
         for (slot in 0 until 8) {
             AudioEngine.nativeSetSynthParam(t, 40 + slot * 3, s.modSources[slot].toFloat())
             AudioEngine.nativeSetSynthParam(t, 41 + slot * 3, s.modTargets[slot].toFloat())

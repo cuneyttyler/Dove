@@ -125,8 +125,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = Color.parseColor("#131822")
-        window.navigationBarColor = Color.parseColor("#0B0E14")
+        window.statusBarColor = Color.parseColor("#11141E")
+        window.navigationBarColor = Color.parseColor("#090A10")
         WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = false
             isAppearanceLightNavigationBars = false
@@ -717,15 +717,15 @@ class MainActivity : AppCompatActivity() {
 
         btnInst.setOnClickListener {
             showingBrowserFx = false
-            btnInst.setBackgroundColor(Color.parseColor("#0284C7"))
-            btnFx.setBackgroundColor(Color.parseColor("#1E293B"))
+            btnInst.setBackgroundColor(Color.parseColor("#6D28D9"))
+            btnFx.setBackgroundColor(Color.parseColor("#191D2B"))
             rebuildBrowser()
         }
 
         btnFx.setOnClickListener {
             showingBrowserFx = true
-            btnFx.setBackgroundColor(Color.parseColor("#0284C7"))
-            btnInst.setBackgroundColor(Color.parseColor("#1E293B"))
+            btnFx.setBackgroundColor(Color.parseColor("#6D28D9"))
+            btnInst.setBackgroundColor(Color.parseColor("#191D2B"))
             rebuildBrowser()
         }
 
@@ -948,10 +948,10 @@ class MainActivity : AppCompatActivity() {
         btnAuto.visibility = if (which == 1) View.VISIBLE else View.GONE
         btnClear.visibility = if (which == 1) View.VISIBLE else View.GONE
 
-        tabArr.setBackgroundColor(Color.parseColor(if (which == 0) "#0284C7" else "#1E293B"))
-        tabSeq.setBackgroundColor(Color.parseColor(if (which == 1) "#0284C7" else "#1E293B"))
-        tabInst.setBackgroundColor(Color.parseColor(if (which == 2) "#0284C7" else "#1E293B"))
-        tabFx.setBackgroundColor(Color.parseColor(if (which == 3) "#0284C7" else "#1E293B"))
+        tabArr.setBackgroundColor(Color.parseColor(if (which == 0) "#6D28D9" else "#191D2B"))
+        tabSeq.setBackgroundColor(Color.parseColor(if (which == 1) "#6D28D9" else "#191D2B"))
+        tabInst.setBackgroundColor(Color.parseColor(if (which == 2) "#6D28D9" else "#191D2B"))
+        tabFx.setBackgroundColor(Color.parseColor(if (which == 3) "#6D28D9" else "#191D2B"))
 
         if (which == 0) arrangementView.invalidate()
         if (which == 2) rebuildInstrumentPanel()

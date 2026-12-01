@@ -104,8 +104,10 @@ public:
     float modRelease = 0.3f;
 
     // 2x LFO
+    bool lfo1Enabled = true;
     int lfo1Wave = 0; // 0=Sin,1=Tri,2=Saw,3=Sqr,4=S&H
     float lfo1Rate = 2.5f; // Hz
+    bool lfo2Enabled = true;
     int lfo2Wave = 1;
     float lfo2Rate = 0.8f;
 
@@ -169,6 +171,8 @@ public:
             case 29: arpRateIdx = std::clamp(static_cast<int>(value), 0, 3); break;
             case 30: arpOctaves = std::clamp(static_cast<int>(value), 1, 4); break;
             case 31: arpGate = std::clamp(value, 0.1f, 0.95f); break;
+            case 32: lfo1Enabled = value >= 0.5f; break;
+            case 33: lfo2Enabled = value >= 0.5f; break;
             default: {
                 if (id >= 40 && id < 64) {
                     int slot = (id - 40) / 3;
@@ -217,8 +221,8 @@ public:
         // Step global LFOs
         double lfo1Inc = lfo1Rate / sr;
         double lfo2Inc = lfo2Rate / sr;
-        float lfo1Val = evalLfo(mLfo1Phase, lfo1Wave, mRng);
-        float lfo2Val = evalLfo(mLfo2Phase, lfo2Wave, mRng);
+        float lfo1Val = lfo1Enabled ? evalLfo(mLfo1Phase, lfo1Wave, mRng) : 0.0f;
+        float lfo2Val = lfo2Enabled ? evalLfo(mLfo2Phase, lfo2Wave, mRng) : 0.0f;
         mLfo1Phase += lfo1Inc * numFrames;
         if (mLfo1Phase >= 1.0) mLfo1Phase -= std::floor(mLfo1Phase);
         mLfo2Phase += lfo2Inc * numFrames;

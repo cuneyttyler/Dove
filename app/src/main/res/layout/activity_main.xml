@@ -2,7 +2,7 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#0B0E14"
+    android:background="#090A10"
     android:orientation="vertical"
     android:padding="6dp">
 
@@ -10,7 +10,7 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="46dp"
-        android:background="#131822"
+        android:background="#11141E"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingHorizontal="8dp">
@@ -19,7 +19,7 @@
             android:id="@+id/btnMenu"
             android:layout_width="wrap_content"
             android:layout_height="34dp"
-            android:backgroundTint="#1E293B"
+            android:backgroundTint="#191D2B"
             android:text="☰ Project"
             android:textColor="#F8FAFC"
             android:textSize="11sp" />
@@ -29,9 +29,9 @@
             android:layout_width="wrap_content"
             android:layout_height="34dp"
             android:layout_marginStart="4dp"
-            android:backgroundTint="#1E293B"
+            android:backgroundTint="#191D2B"
             android:text="◀ Browser"
-            android:textColor="#38BDF8"
+            android:textColor="#A78BFA"
             android:textSize="11sp" />
 
         <TextView
@@ -39,7 +39,7 @@
             android:layout_height="wrap_content"
             android:paddingHorizontal="10dp"
             android:text="DOVE"
-            android:textColor="#38BDF8"
+            android:textColor="#A78BFA"
             android:textSize="16sp"
             android:textStyle="bold" />
 
@@ -143,7 +143,7 @@
             android:layout_width="205dp"
             android:layout_height="match_parent"
             android:layout_marginEnd="6dp"
-            android:background="#131822"
+            android:background="#11141E"
             android:orientation="vertical"
             android:padding="6dp">
 
@@ -158,7 +158,7 @@
                     android:layout_width="0dp"
                     android:layout_height="34dp"
                     android:layout_weight="1"
-                    android:backgroundTint="#0284C7"
+                    android:backgroundTint="#6D28D9"
                     android:text="Instruments"
                     android:textColor="#FFFFFF"
                     android:textSize="11sp" />
@@ -201,7 +201,7 @@
             android:id="@+id/trackViewColumn"
             android:layout_width="245dp"
             android:layout_height="match_parent"
-            android:background="#131822"
+            android:background="#11141E"
             android:orientation="vertical"
             android:padding="6dp">
 
@@ -252,7 +252,7 @@
             android:layout_height="match_parent"
             android:layout_marginStart="6dp"
             android:layout_weight="1"
-            android:background="#131822"
+            android:background="#11141E"
             android:orientation="vertical"
             android:padding="6dp">
 
@@ -267,7 +267,7 @@
                     android:id="@+id/tabArrangement"
                     android:layout_width="wrap_content"
                     android:layout_height="34dp"
-                    android:backgroundTint="#0284C7"
+                    android:backgroundTint="#6D28D9"
                     android:text="Track View"
                     android:textColor="#FFFFFF"
                     android:textSize="11sp" />
