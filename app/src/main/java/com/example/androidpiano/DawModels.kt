@@ -13,7 +13,8 @@ data class InstrumentCatalogItem(
     val category: String,
     val engineType: DawEngineType,
     val assetFolder: String? = null,
-    val badgeColor: String = "#38BDF8"
+    val badgeColor: String = "#38BDF8",
+    val sustainLoop: Boolean = false
 )
 
 object InstrumentCatalog {
@@ -21,20 +22,20 @@ object InstrumentCatalog {
         InstrumentCatalogItem("grand", "Dove Grand Piano", "Keys", DawEngineType.GRAND, "piano", "#F59E0B"),
         InstrumentCatalogItem("polysynth", "Dove PolySynth", "Synth", DawEngineType.POLYSYNTH, null, "#38BDF8"),
         InstrumentCatalogItem("pads", "Dove Drum Pads", "Drums", DawEngineType.PADS, "pads", "#EF4444"),
-        InstrumentCatalogItem("violin", "Dove Solo Violin", "Strings", DawEngineType.SAMPLER, "violin", "#A855F7"),
-        InstrumentCatalogItem("cello", "Dove Cello Section", "Strings", DawEngineType.SAMPLER, "cello", "#A855F7"),
+        InstrumentCatalogItem("violin", "Dove Solo Violin", "Strings", DawEngineType.SAMPLER, "violin", "#A855F7", true),
+        InstrumentCatalogItem("cello", "Dove Cello Section", "Strings", DawEngineType.SAMPLER, "cello", "#A855F7", true),
         InstrumentCatalogItem("harp", "Dove Concert Harp", "Strings", DawEngineType.SAMPLER, "harp", "#A855F7"),
-        InstrumentCatalogItem("trumpet", "Dove Trumpet", "Brass", DawEngineType.SAMPLER, "trumpet", "#F97316"),
-        InstrumentCatalogItem("horn", "Dove French Horn", "Brass", DawEngineType.SAMPLER, "horn", "#F97316"),
-        InstrumentCatalogItem("flute", "Dove Concert Flute", "Woodwinds", DawEngineType.SAMPLER, "flute", "#38BDF8"),
-        InstrumentCatalogItem("clarinet", "Dove Clarinet", "Woodwinds", DawEngineType.SAMPLER, "clarinet", "#38BDF8"),
+        InstrumentCatalogItem("trumpet", "Dove Trumpet", "Brass", DawEngineType.SAMPLER, "trumpet", "#F97316", true),
+        InstrumentCatalogItem("horn", "Dove French Horn", "Brass", DawEngineType.SAMPLER, "horn", "#F97316", true),
+        InstrumentCatalogItem("flute", "Dove Concert Flute", "Woodwinds", DawEngineType.SAMPLER, "flute", "#38BDF8", true),
+        InstrumentCatalogItem("clarinet", "Dove Clarinet", "Woodwinds", DawEngineType.SAMPLER, "clarinet", "#38BDF8", true),
         InstrumentCatalogItem("guitar", "Dove Acoustic Guitar", "Guitars", DawEngineType.SAMPLER, "guitar", "#EAB308"),
         InstrumentCatalogItem("bass", "Dove Upright Bass", "Bass", DawEngineType.SAMPLER, "bass", "#3B82F6"),
         InstrumentCatalogItem("marimba", "Dove Marimba", "Percussion", DawEngineType.SAMPLER, "marimba", "#EC4899"),
-        InstrumentCatalogItem("erhu", "Dove Erhu", "Ethnic", DawEngineType.SAMPLER, "erhu", "#14B8A6"),
-        InstrumentCatalogItem("choir_mixed", "Dove Choir (Mixed)", "Choir", DawEngineType.SAMPLER, "choir_mixed", "#F472B6"),
-        InstrumentCatalogItem("choir_female", "Dove Choir (Female)", "Choir", DawEngineType.SAMPLER, "choir_female", "#F472B6"),
-        InstrumentCatalogItem("choir_male", "Dove Choir (Male)", "Choir", DawEngineType.SAMPLER, "choir_male", "#60A5FA")
+        InstrumentCatalogItem("erhu", "Dove Erhu", "Ethnic", DawEngineType.SAMPLER, "erhu", "#14B8A6", true),
+        InstrumentCatalogItem("choir_mixed", "Dove Choir (Mixed)", "Choir", DawEngineType.SAMPLER, "choir_mixed", "#F472B6", true),
+        InstrumentCatalogItem("choir_female", "Dove Choir (Female)", "Choir", DawEngineType.SAMPLER, "choir_female", "#F472B6", true),
+        InstrumentCatalogItem("choir_male", "Dove Choir (Male)", "Choir", DawEngineType.SAMPLER, "choir_male", "#60A5FA", true)
     )
 }
 

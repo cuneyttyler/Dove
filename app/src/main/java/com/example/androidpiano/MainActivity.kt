@@ -459,8 +459,15 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(40, 24, 40, 16)
         }
-        val gridLabels = listOf("1/16 Note (1 step)", "1/8 Note (2 steps)", "1/4 Note (4 steps)", "1/2 Note (8 steps)")
-        val gridVals = listOf(1, 2, 4, 8)
+        val gridLabels = listOf(
+            "1/16 Note (1 step)",
+            "1/8 Note (2 steps)",
+            "1/4 Note (4 steps)",
+            "1/2 Note (8 steps)",
+            "1 Bar (16 steps)"
+        )
+        val gridVals = listOf(1, 2, 4, 8, 16)
+        val modeLabels = listOf("Start Only", "End Only", "Start & End")
         val strLabels = listOf("100% (Hard Snap)", "75%", "50%")
         val strVals = listOf(1.0f, 0.75f, 0.5f)
         val swingLabels = listOf("0% (Straight)", "25% Swing", "50% Swing")
@@ -469,6 +476,10 @@ class MainActivity : AppCompatActivity() {
         val gridSpin = Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, gridLabels)
             setSelection(1)
+        }
+        val modeSpin = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, modeLabels)
+            setSelection(0)
         }
         val strSpin = Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, strLabels)
@@ -481,6 +492,8 @@ class MainActivity : AppCompatActivity() {
 
         box.addView(TextView(this).apply { text = "Quantize Grid"; setTextColor(Color.parseColor("#CBD5E1")) })
         box.addView(gridSpin)
+        box.addView(TextView(this).apply { text = "Target (Start / End)"; setTextColor(Color.parseColor("#CBD5E1")); setPadding(0, 12, 0, 0) })
+        box.addView(modeSpin)
         box.addView(TextView(this).apply { text = "Strength"; setTextColor(Color.parseColor("#CBD5E1")); setPadding(0, 12, 0, 0) })
         box.addView(strSpin)
         box.addView(TextView(this).apply { text = "Swing"; setTextColor(Color.parseColor("#CBD5E1")); setPadding(0, 12, 0, 0) })
@@ -493,18 +506,38 @@ class MainActivity : AppCompatActivity() {
                 .setPositiveButton("Apply") { _, _ ->
                     pushUndoSnapshot()
                     val g = gridVals[gridSpin.selectedItemPosition]
+                    val qMode = modeSpin.selectedItemPosition // 0=Start Only, 1=End Only, 2=Start & End
                     val str = strVals[strSpin.selectedItemPosition]
                     val sw = swingVals[swingSpin.selectedItemPosition]
                     val quantized = mutableSetOf<Pair<Int, Int>>()
                     val qLens = mutableMapOf<Pair<Int, Int>, Int>()
-                    for ((step, note) in clip.notes) {
-                        val snapped = ((step + g / 2) / g) * g
+
+                    fun snapVal(v: Int): Int {
+                        val snapped = ((v + g / 2) / g) * g
                         val swingShift = if (sw > 0f && (snapped / g) % 2 == 1) (g * sw * 0.5f).toInt() else 0
-                        val target = (snapped + swingShift).coerceIn(0, (clip.lengthSteps - 1).coerceAtLeast(0))
-                        val finalStep = (step + ((target - step) * str).toInt()).coerceIn(0, (clip.lengthSteps - 1).coerceAtLeast(0))
-                        val newKey = Pair(finalStep, note)
+                        val target = (snapped + swingShift).coerceAtLeast(0)
+                        return (v + ((target - v) * str).toInt()).coerceAtLeast(0)
+                    }
+
+                    for ((step, note) in clip.notes) {
+                        val oldLen = (clip.noteLengths[Pair(step, note)] ?: 1).coerceAtLeast(1)
+                        val oldEnd = step + oldLen
+                        val newStart = if (qMode == 0 || qMode == 2) {
+                            snapVal(step).coerceIn(0, (clip.lengthSteps - 1).coerceAtLeast(0))
+                        } else step
+
+                        val newLen = if (qMode == 1 || qMode == 2) {
+                            val snappedEndRaw = snapVal(oldEnd)
+                            val targetEnd = if (snappedEndRaw <= newStart) (newStart + g) else snappedEndRaw
+                            (targetEnd - newStart).coerceAtLeast(1)
+                        } else oldLen
+
+                        val neededLen = ((newStart + newLen + 15) / 16) * 16
+                        if (neededLen > clip.lengthSteps) clip.lengthSteps = neededLen
+
+                        val newKey = Pair(newStart, note)
                         quantized.add(newKey)
-                        qLens[newKey] = clip.noteLengths[Pair(step, note)] ?: 1
+                        qLens[newKey] = newLen
                     }
                     clip.notes.clear()
                     clip.notes.addAll(quantized)
@@ -803,6 +836,7 @@ class MainActivity : AppCompatActivity() {
             AudioEngine.nativeSetTrackMute(t.index, t.mute)
             AudioEngine.nativeSetTrackSolo(t.index, t.solo)
             AudioEngine.nativeSetSamplerAdsr(t.index, t.samplerAttack, t.samplerDecay, t.samplerSustain, t.samplerRelease)
+            AudioEngine.nativeSetTrackSustainLoop(t.index, t.catalogItem.sustainLoop)
             if (item.engineType == DawEngineType.POLYSYNTH) {
                 if (spec.synthState != null) {
                     copySynthState(spec.synthState, t.synth)
@@ -1403,6 +1437,7 @@ class MainActivity : AppCompatActivity() {
         AudioEngine.nativeSetTrackVolume(t.index, t.volume)
         AudioEngine.nativeSetTrackPan(t.index, t.pan)
         AudioEngine.nativeSetSamplerAdsr(t.index, t.samplerAttack, t.samplerDecay, t.samplerSustain, t.samplerRelease)
+        AudioEngine.nativeSetTrackSustainLoop(t.index, item.sustainLoop)
 
         if (item.engineType == DawEngineType.POLYSYNTH) {
             SynthPresets.applyPreset(t, SynthPresets.all.first())
@@ -2009,6 +2044,7 @@ class MainActivity : AppCompatActivity() {
 
         fun pushAdsr() {
             AudioEngine.nativeSetSamplerAdsr(t.index, t.samplerAttack, t.samplerDecay, t.samplerSustain, t.samplerRelease)
+            AudioEngine.nativeSetTrackSustainLoop(t.index, t.catalogItem.sustainLoop)
             envView.setAdsr(t.samplerAttack, t.samplerDecay, t.samplerSustain, t.samplerRelease)
         }
 
@@ -2321,6 +2357,7 @@ class MainActivity : AppCompatActivity() {
             AudioEngine.nativeSetTrackVolume(t.index, t.volume)
             AudioEngine.nativeSetTrackPan(t.index, t.pan)
             AudioEngine.nativeSetSamplerAdsr(t.index, t.samplerAttack, t.samplerDecay, t.samplerSustain, t.samplerRelease)
+            AudioEngine.nativeSetTrackSustainLoop(t.index, t.catalogItem.sustainLoop)
             if (t.catalogItem.engineType == DawEngineType.POLYSYNTH) {
                 SynthPresets.syncSynthToEngine(t)
             }

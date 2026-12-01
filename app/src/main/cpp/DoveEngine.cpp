@@ -115,6 +115,9 @@ void DoveEngine::setTrackSolo(int trackIdx, bool solo) {
 void DoveEngine::setTrackArmed(int trackIdx, bool armed) {
     if (trackIdx >= 0 && trackIdx < kMaxTracks) mTracks[trackIdx].armed = armed;
 }
+void DoveEngine::setTrackSustainLoop(int trackIdx, bool enabled) {
+    if (trackIdx >= 0 && trackIdx < kMaxTracks) mTracks[trackIdx].sampler.setSustainLoop(enabled);
+}
 
 void DoveEngine::setSynthParam(int trackIdx, int paramId, float value) {
     if (trackIdx >= 0 && trackIdx < kMaxTracks) {

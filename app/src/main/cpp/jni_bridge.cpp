@@ -103,6 +103,11 @@ Java_com_example_androidpiano_AudioEngine_nativeSetTrackArmed(JNIEnv*, jobject, 
 }
 
 JNIEXPORT void JNICALL
+Java_com_example_androidpiano_AudioEngine_nativeSetTrackSustainLoop(JNIEnv*, jobject, jint trackIdx, jboolean enabled) {
+    gEngine.setTrackSustainLoop(trackIdx, enabled == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL
 Java_com_example_androidpiano_AudioEngine_nativeSetSynthParam(JNIEnv*, jobject, jint trackIdx, jint paramId, jfloat val) {
     gEngine.setSynthParam(trackIdx, paramId, val);
 }

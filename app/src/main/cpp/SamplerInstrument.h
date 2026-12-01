@@ -17,6 +17,9 @@ struct SampleZone {
     int channels = 1;
     std::vector<float> pcm;
     size_t numFrames = 0;
+    size_t loopStart = 0;
+    size_t loopEnd = 0;
+    size_t fadeLen = 0;
 };
 
 class SamplerInstrument {
@@ -28,6 +31,9 @@ public:
     float decay = 0.3f;
     float sustain = 1.0f;
     float release = 0.28f;
+    bool sustainLoop = false;
+
+    void setSustainLoop(bool enabled) { sustainLoop = enabled; }
 
     void setAdsr(float a, float d, float s, float r) {
         attack = 0.0005f + std::clamp(a, 0.0f, 1.0f) * 1.5f;
@@ -54,6 +60,43 @@ public:
         z->channels = channels;
         z->numFrames = numFrames;
         z->pcm.assign(pcmData, pcmData + numFrames * channels);
+
+        if (numFrames > 2048) {
+            float peak = 0.0f;
+            for (size_t i = 0; i < numFrames; ++i) {
+                float a = std::fabs(z->pcm[i * channels]);
+                if (a > peak) peak = a;
+            }
+            size_t lastActive = numFrames;
+            float thresh = peak * 0.08f;
+            for (size_t i = numFrames; i > 0; --i) {
+                if (std::fabs(z->pcm[(i - 1) * channels]) >= thresh) {
+                    lastActive = i;
+                    break;
+                }
+            }
+            size_t activeFrames = std::max(lastActive, numFrames / 2);
+            size_t ls = static_cast<size_t>(activeFrames * 0.30);
+            size_t le = static_cast<size_t>(activeFrames * 0.78);
+
+            auto findZeroCross = [&](size_t approx) -> size_t {
+                size_t lo = (approx > 1024) ? approx - 1024 : 1;
+                size_t hi = std::min(activeFrames - 2, approx + 1024);
+                for (size_t i = lo; i <= hi; ++i) {
+                    float s0 = z->pcm[(i - 1) * channels];
+                    float s1 = z->pcm[i * channels];
+                    if (s0 <= 0.0f && s1 > 0.0f) return i;
+                }
+                return approx;
+            };
+            ls = findZeroCross(ls);
+            le = findZeroCross(le);
+            if (le > ls + 2048) {
+                z->loopStart = ls;
+                z->loopEnd = le;
+                z->fadeLen = std::min<size_t>(4096, (le - ls) / 4);
+            }
+        }
 
         std::lock_guard<std::mutex> lock(mZoneMutex);
         mZones.push_back(std::move(z));
@@ -134,6 +177,25 @@ public:
             const float atkStep = 1.0f / std::max(1.0f, attack * v.sampleRate);
             const float decStep = 1.0f / std::max(1.0f, decay * v.sampleRate);
             const float relStep = 1.0f / std::max(1.0f, release * v.sampleRate);
+            const bool useLoop = sustainLoop && (v.zone->loopEnd > v.zone->loopStart + 64) && (v.zone->fadeLen > 0);
+            const size_t ls = v.zone->loopStart;
+            const size_t le = v.zone->loopEnd;
+            const size_t fl = v.zone->fadeLen;
+
+            auto readSample = [&](double pos, float& ol, float& or_) {
+                size_t pIdx = std::min(static_cast<size_t>(pos), maxFrame - 1);
+                float fr = static_cast<float>(pos - pIdx);
+                if (ch == 2) {
+                    size_t p0 = pIdx * 2;
+                    size_t p1 = (pIdx + 1) * 2;
+                    ol = pcm[p0] + fr * (pcm[p1] - pcm[p0]);
+                    or_ = pcm[p0 + 1] + fr * (pcm[p1 + 1] - pcm[p0 + 1]);
+                } else {
+                    float s = pcm[pIdx] + fr * (pcm[pIdx + 1] - pcm[pIdx]);
+                    ol = s;
+                    or_ = s;
+                }
+            };
 
             for (int i = 0; i < numFrames; ++i) {
                 stepAdsr(v, atkStep, decStep, relStep);
@@ -146,23 +208,26 @@ public:
                     break;
                 }
 
-                float frac = static_cast<float>(v.position - idx);
                 float l = 0.0f, r = 0.0f;
-                if (ch == 2) {
-                    size_t p0 = idx * 2;
-                    size_t p1 = (idx + 1) * 2;
-                    l = pcm[p0] + frac * (pcm[p1] - pcm[p0]);
-                    r = pcm[p0 + 1] + frac * (pcm[p1 + 1] - pcm[p0 + 1]);
-                } else {
-                    float s = pcm[idx] + frac * (pcm[idx + 1] - pcm[idx]);
-                    l = s;
-                    r = s;
+                readSample(v.position, l, r);
+
+                if (useLoop && v.envStage != 3 && v.position >= static_cast<double>(le - fl)) {
+                    double offset = v.position - static_cast<double>(le - fl);
+                    float alpha = static_cast<float>(std::clamp(offset / static_cast<double>(fl), 0.0, 1.0));
+                    float l2 = 0.0f, r2 = 0.0f;
+                    readSample(static_cast<double>(ls) + offset, l2, r2);
+                    l = l * (1.0f - alpha) + l2 * alpha;
+                    r = r * (1.0f - alpha) + r2 * alpha;
                 }
 
                 float env = v.envLevel * gain;
                 left[i] += l * env;
                 right[i] += r * env;
                 v.position += v.pitchRatio;
+
+                if (useLoop && v.envStage != 3 && v.position >= static_cast<double>(le)) {
+                    v.position = static_cast<double>(ls + fl) + (v.position - static_cast<double>(le));
+                }
             }
         }
     }

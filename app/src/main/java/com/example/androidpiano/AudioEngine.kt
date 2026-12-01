@@ -25,6 +25,7 @@ object AudioEngine {
     external fun nativeSetTrackMute(trackIdx: Int, mute: Boolean)
     external fun nativeSetTrackSolo(trackIdx: Int, solo: Boolean)
     external fun nativeSetTrackArmed(trackIdx: Int, armed: Boolean)
+    external fun nativeSetTrackSustainLoop(trackIdx: Int, enabled: Boolean)
 
     external fun nativeSetSynthParam(trackIdx: Int, paramId: Int, value: Float)
     external fun nativeSetSamplerAdsr(trackIdx: Int, a: Float, d: Float, s: Float, r: Float)

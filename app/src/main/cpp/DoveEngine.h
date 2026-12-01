@@ -83,6 +83,7 @@ public:
     void setTrackMute(int trackIdx, bool mute);
     void setTrackSolo(int trackIdx, bool solo);
     void setTrackArmed(int trackIdx, bool armed);
+    void setTrackSustainLoop(int trackIdx, bool enabled);
 
     // Synth & FX Params
     void setSynthParam(int trackIdx, int paramId, float value);

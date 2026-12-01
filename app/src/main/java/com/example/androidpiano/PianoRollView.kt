@@ -92,6 +92,18 @@ class PianoRollView @JvmOverloads constructor(
     private val keyLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 18f }
     private val noteActivePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#38BDF8") }
     private val noteDimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#475569") }
+    private val noteSelBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#F59E0B")
+        style = Paint.Style.STROKE
+        strokeWidth = 4f
+    }
+    private val resizeHandlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+
+    private var selectedNote: Pair<Long, Pair<Int, Int>>? = null
+    private var resizeCandidateClip: DawClip? = null
+    private var resizeCandidateKey: Pair<Int, Int>? = null
+    private var resizeDownX = 0f
+    private var isResizingNote = false
     private val noteTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#0B0E14")
         textSize = 14f
@@ -203,6 +215,11 @@ class PianoRollView @JvmOverloads constructor(
                             if (right < gridLeft || left > w || bottom < 0f || top > h) continue
                             val drawLeft = left.coerceAtLeast(gridLeft)
                             canvas.drawRoundRect(drawLeft, top, right, bottom, 4f, 4f, paint)
+                            val isSelNote = selectedNote == Pair(clip.id, Pair(relStep, note))
+                            if (isSelNote) {
+                                canvas.drawRoundRect(drawLeft, top, right, bottom, 4f, 4f, noteSelBorderPaint)
+                                canvas.drawRoundRect((right - 7f).coerceAtLeast(drawLeft), top + 4f, right - 1f, bottom - 4f, 2f, 2f, resizeHandlePaint)
+                            }
                             if (isSel && cellW >= 18f && drawLeft + 24f <= right) {
                                 canvas.drawText(noteName(note), (drawLeft + right) / 2f, top + cellH * 0.62f, noteTextPaint)
                             }
@@ -256,7 +273,31 @@ class PianoRollView @JvmOverloads constructor(
         }
     }
 
-    private fun toggleNoteAt(x: Float, y: Float) {
+    private fun findNoteHit(x: Float, y: Float, includeRightHandleMargin: Boolean = false): Pair<DawClip, Pair<Int, Int>>? {
+        val t = track ?: return null
+        ensureScrollYInitialized()
+        val cellH = rowHeightPx()
+        val row = ((y + scrollY) / cellH).toInt().coerceIn(0, totalRows - 1)
+        val note = maxMidi - row
+        val gridLeft = keyRulerWidth
+        if (x < gridLeft) return null
+        val cellW = cellWidthPx()
+        for (clip in t.clips) {
+            for ((ns, nn) in clip.notes) {
+                if (nn != note) continue
+                val len = (clip.noteLengths[Pair(ns, nn)] ?: 1).coerceAtLeast(1)
+                val left = gridLeft + (clip.startStep + ns) * cellW - scrollX
+                val right = left + len * cellW
+                val extra = if (includeRightHandleMargin) 28f else 4f
+                if (x in (left - 4f)..(right + extra)) {
+                    return Pair(clip, Pair(ns, nn))
+                }
+            }
+        }
+        return null
+    }
+
+    private fun handleSingleTapNote(x: Float, y: Float) {
         val t = track ?: return
         ensureScrollYInitialized()
         val cellH = rowHeightPx()
@@ -268,14 +309,27 @@ class PianoRollView @JvmOverloads constructor(
             AudioEngine.nativePushTrackMidi(t.index, 0x90, note, 105)
             return
         }
+
+        // Single tap on an existing note selects it (and selects its clip) without deleting it
+        val hit = findNoteHit(x, y, includeRightHandleMargin = false)
+        if (hit != null) {
+            val (clip, key) = hit
+            selectedClipId = clip.id
+            selectedNote = Pair(clip.id, key)
+            onClipSelectionChanged?.invoke(clip)
+            AudioEngine.nativePushTrackMidi(t.index, 0x90, key.second, 105)
+            invalidate()
+            return
+        }
+
         val cellW = cellWidthPx()
         val step = (((x - gridLeft) + scrollX) / cellW).toInt().coerceAtLeast(0)
-
         val currentSel = t.clips.firstOrNull { it.id == selectedClipId }
         val clickedClip = t.clips.firstOrNull { step >= it.startStep && step < it.startStep + it.lengthSteps }
 
         if (clickedClip != null && clickedClip.id != currentSel?.id) {
             selectedClipId = clickedClip.id
+            selectedNote = null
             onClipSelectionChanged?.invoke(clickedClip)
             invalidate()
             return
@@ -292,18 +346,22 @@ class PianoRollView @JvmOverloads constructor(
         }
 
         val relStep = step - targetClip.startStep
-        val existingHit = targetClip.notes.firstOrNull { (ns, nn) ->
-            nn == note && relStep >= ns && relStep < ns + (targetClip.noteLengths[Pair(ns, nn)] ?: 1)
-        }
-        if (existingHit != null) {
-            targetClip.notes.remove(existingHit)
-            targetClip.noteLengths.remove(existingHit)
-        } else {
-            val key = Pair(relStep, note)
-            targetClip.notes.add(key)
-            targetClip.noteLengths[key] = 1
-            AudioEngine.nativePushTrackMidi(t.index, 0x90, note, 105)
-        }
+        val key = Pair(relStep, note)
+        targetClip.notes.add(key)
+        targetClip.noteLengths[key] = 1
+        selectedNote = Pair(targetClip.id, key)
+        AudioEngine.nativePushTrackMidi(t.index, 0x90, note, 105)
+        onGridChanged?.invoke()
+        invalidate()
+    }
+
+    private fun handleDoubleTapRemove(x: Float, y: Float) {
+        val hit = findNoteHit(x, y, includeRightHandleMargin = false) ?: return
+        val (clip, key) = hit
+        onBeforeTouchMutate?.invoke()
+        clip.notes.remove(key)
+        clip.noteLengths.remove(key)
+        if (selectedNote == Pair(clip.id, key)) selectedNote = null
         onGridChanged?.invoke()
         invalidate()
     }
@@ -311,15 +369,22 @@ class PianoRollView @JvmOverloads constructor(
     private val noteGestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent): Boolean = true
 
-        override fun onSingleTapUp(e: MotionEvent): Boolean {
+        override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
             if (!automationMode) {
-                toggleNoteAt(e.x, e.y)
+                handleSingleTapNote(e.x, e.y)
+            }
+            return true
+        }
+
+        override fun onDoubleTap(e: MotionEvent): Boolean {
+            if (!automationMode) {
+                handleDoubleTapRemove(e.x, e.y)
             }
             return true
         }
 
         override fun onScroll(e1: MotionEvent?, e2: MotionEvent, distanceX: Float, distanceY: Float): Boolean {
-            if (automationMode) return false
+            if (automationMode || isResizingNote) return false
             ensureScrollYInitialized()
             val maxSY = (totalRows * rowHeightPx() - height.toFloat()).coerceAtLeast(0f)
             scrollX = (scrollX + distanceX).coerceAtLeast(0f)
@@ -332,6 +397,63 @@ class PianoRollView @JvmOverloads constructor(
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val t = track ?: return false
         if (!automationMode) {
+            val cellW = cellWidthPx()
+            val gridLeft = keyRulerWidth
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    isResizingNote = false
+                    resizeCandidateClip = null
+                    resizeCandidateKey = null
+                    val hit = findNoteHit(event.x, event.y, includeRightHandleMargin = true)
+                    if (hit != null) {
+                        val (clip, key) = hit
+                        val len = (clip.noteLengths[key] ?: 1).coerceAtLeast(1)
+                        val rightPx = gridLeft + (clip.startStep + key.first + len) * cellW - scrollX
+                        val isAlreadySel = selectedNote == Pair(clip.id, key)
+                        val nearRightEdge = event.x in (rightPx - 24f)..(rightPx + 28f)
+                        if (isAlreadySel || nearRightEdge) {
+                            resizeCandidateClip = clip
+                            resizeCandidateKey = key
+                            resizeDownX = event.x
+                        }
+                    }
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val cClip = resizeCandidateClip
+                    val cKey = resizeCandidateKey
+                    if (cClip != null && cKey != null) {
+                        if (!isResizingNote && kotlin.math.abs(event.x - resizeDownX) > 10f) {
+                            isResizingNote = true
+                            onBeforeTouchMutate?.invoke()
+                            selectedNote = Pair(cClip.id, cKey)
+                            selectedClipId = cClip.id
+                            parent?.requestDisallowInterceptTouchEvent(true)
+                        }
+                        if (isResizingNote) {
+                            val stepAtFinger = (((event.x - gridLeft) + scrollX) / cellW).toInt()
+                            val newLen = (stepAtFinger - (cClip.startStep + cKey.first) + 1).coerceAtLeast(1)
+                            cClip.noteLengths[cKey] = newLen
+                            val neededLen = ((cKey.first + newLen + 15) / 16) * 16
+                            if (neededLen > cClip.lengthSteps) cClip.lengthSteps = neededLen
+                            invalidate()
+                            return true
+                        }
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (isResizingNote) {
+                        isResizingNote = false
+                        resizeCandidateClip = null
+                        resizeCandidateKey = null
+                        parent?.requestDisallowInterceptTouchEvent(false)
+                        onGridChanged?.invoke()
+                        invalidate()
+                        return true
+                    }
+                    resizeCandidateClip = null
+                    resizeCandidateKey = null
+                }
+            }
             return noteGestureDetector.onTouchEvent(event)
         }
 
