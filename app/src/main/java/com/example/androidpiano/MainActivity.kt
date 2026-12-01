@@ -578,21 +578,16 @@ class MainActivity : AppCompatActivity() {
 
     private fun autoLoadGrandPiano() {
         val pianoTrack = tracks.firstOrNull { it.catalogItem.engineType == DawEngineType.GRAND } ?: return
-        val insFile = findPianoInsFile()
-        if (insFile != null) {
-            pianoTrack.sampleStatus = "Loading Piano1.ins..."
-            rebuildTrackList()
-            thread {
-                val res = SampleLoader.loadInsFromFile(pianoTrack.index, insFile)
-                runOnUiThread {
-                    pianoTrack.sampleStatus = res.message
-                    rebuildTrackList()
-                    if (instrumentScroll.visibility == View.VISIBLE) rebuildInstrumentPanel()
-                }
+        val insFile = findPianoInsFile() ?: return
+        pianoTrack.sampleStatus = "Loading Piano1.ins..."
+        rebuildTrackList()
+        thread {
+            val res = SampleLoader.loadInsFromFile(pianoTrack.index, insFile)
+            runOnUiThread {
+                pianoTrack.sampleStatus = res.message
+                rebuildTrackList()
+                if (instrumentScroll.visibility == View.VISIBLE) rebuildInstrumentPanel()
             }
-        } else {
-            pianoTrack.sampleStatus = "Tap VST to load Piano1.ins"
-            rebuildTrackList()
         }
     }
 
@@ -855,6 +850,23 @@ class MainActivity : AppCompatActivity() {
 
         if (item.engineType == DawEngineType.POLYSYNTH) {
             SynthPresets.applyPreset(t, SynthPresets.all.first())
+        } else if (item.engineType == DawEngineType.GRAND) {
+            val insFile = findPianoInsFile()
+            t.sampleStatus = "Loading..."
+            thread {
+                val res = if (insFile != null) {
+                    SampleLoader.loadInsFromFile(t.index, insFile)
+                } else {
+                    SampleLoader.loadAssetInstrument(this, t.index, "piano")
+                }
+                runOnUiThread {
+                    t.sampleStatus = res.message
+                    rebuildTrackList()
+                    if (tracks.getOrNull(selectedTrackIdx)?.index == t.index && instrumentScroll.visibility == View.VISIBLE) {
+                        rebuildInstrumentPanel()
+                    }
+                }
+            }
         } else if (item.assetFolder != null) {
             t.sampleStatus = "Loading..."
             thread {
@@ -864,17 +876,6 @@ class MainActivity : AppCompatActivity() {
                     rebuildTrackList()
                     if (tracks.getOrNull(selectedTrackIdx)?.index == t.index && instrumentScroll.visibility == View.VISIBLE) {
                         rebuildInstrumentPanel()
-                    }
-                }
-            }
-        } else if (item.engineType == DawEngineType.GRAND) {
-            val insFile = findPianoInsFile()
-            if (insFile != null) {
-                thread {
-                    val res = SampleLoader.loadInsFromFile(t.index, insFile)
-                    runOnUiThread {
-                        t.sampleStatus = res.message
-                        rebuildTrackList()
                     }
                 }
             }
@@ -1182,43 +1183,12 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             DawEngineType.GRAND -> {
-                val card = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(16, 16, 16, 16)
-                    background = pillDrawable("#171E2B", "#F59E0B", 16f)
-                }
-                card.addView(TextView(this).apply {
-                    text = "DOVE GRAND PIANO"
+                instrumentPanel.addView(TextView(this).apply {
+                    text = "DOVE GRAND PIANO  •  ${t.sampleStatus}"
                     setTextColor(Color.parseColor("#F59E0B"))
-                    textSize = 18f
+                    textSize = 15f
+                    setPadding(0, 0, 0, 6)
                 })
-                card.addView(TextView(this).apply {
-                    text = "Concert Grand • PianoOne (.ins) Sample Engine"
-                    setTextColor(Color.parseColor("#94A3B8"))
-                    textSize = 12f
-                    setPadding(0, 4, 0, 10)
-                })
-                card.addView(TextView(this).apply {
-                    text = "Status: ${t.sampleStatus}"
-                    setTextColor(Color.WHITE)
-                    textSize = 13f
-                    setPadding(0, 0, 0, 12)
-                })
-                val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                btnRow.addView(Button(this).apply {
-                    text = "Reload Piano1.ins"
-                    setTextColor(Color.WHITE)
-                    background = pillDrawable("#0284C7", "#38BDF8", 12f)
-                    setOnClickListener { autoLoadGrandPiano() }
-                }, LinearLayout.LayoutParams(0, 82, 1f).apply { marginEnd = 8 })
-                btnRow.addView(Button(this).apply {
-                    text = "Browse Folder..."
-                    setTextColor(Color.WHITE)
-                    background = pillDrawable("#1E293B", "#475569", 12f)
-                    setOnClickListener { folderPicker.launch(null) }
-                }, LinearLayout.LayoutParams(0, 82, 1f))
-                card.addView(btnRow)
-                instrumentPanel.addView(card)
                 addSamplerAdsrCard(instrumentPanel, t)
             }
             DawEngineType.PADS -> {
@@ -1255,76 +1225,12 @@ class MainActivity : AppCompatActivity() {
                 addSamplerAdsrCard(instrumentPanel, t)
             }
             DawEngineType.SAMPLER -> {
-                val card = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(16, 16, 16, 16)
-                    background = pillDrawable("#171E2B", t.catalogItem.badgeColor, 16f)
-                }
-                card.addView(TextView(this).apply {
-                    text = t.catalogItem.name
+                instrumentPanel.addView(TextView(this).apply {
+                    text = "${t.catalogItem.name} (${t.catalogItem.category})  •  ${t.sampleStatus}"
                     setTextColor(Color.parseColor(t.catalogItem.badgeColor))
-                    textSize = 18f
+                    textSize = 15f
+                    setPadding(0, 0, 0, 6)
                 })
-                card.addView(TextView(this).apply {
-                    text = "Category: ${t.catalogItem.category}  •  Loaded: ${t.sampleStatus}"
-                    setTextColor(Color.WHITE)
-                    textSize = 13f
-                    setPadding(0, 6, 0, 14)
-                })
-                if (t.catalogItem.category == "Choir") {
-                    card.addView(TextView(this).apply {
-                        text = "CHOIR VOICE BANK"
-                        setTextColor(Color.parseColor("#F59E0B"))
-                        textSize = 11f
-                        setPadding(0, 0, 0, 6)
-                    })
-                    val choirRow = LinearLayout(this).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        setPadding(0, 0, 0, 12)
-                    }
-                    val voices = listOf(
-                        Triple("Mixed", "choir_mixed", 0.08f to 0.35f),
-                        Triple("Female", "choir_female", 0.06f to 0.30f),
-                        Triple("Male", "choir_male", 0.06f to 0.30f),
-                        Triple("Cathedral Swell", "choir_mixed", 0.28f to 0.55f)
-                    )
-                    for ((label, folder, envPair) in voices) {
-                        choirRow.addView(Button(this).apply {
-                            text = label
-                            textSize = 11f
-                            setTextColor(Color.WHITE)
-                            background = pillDrawable(
-                                if (t.catalogItem.assetFolder == folder && t.samplerAttack < 0.15f && label != "Cathedral Swell") "#0284C7"
-                                else "#1E293B",
-                                "#38BDF8",
-                                10f
-                            )
-                            setOnClickListener {
-                                t.samplerAttack = envPair.first
-                                t.samplerRelease = envPair.second
-                                AudioEngine.nativeSetSamplerAdsr(t.index, t.samplerAttack, t.samplerDecay, t.samplerSustain, t.samplerRelease)
-                                t.sampleStatus = "Loading $label..."
-                                rebuildTrackList()
-                                thread {
-                                    val res = SampleLoader.loadAssetInstrument(this@MainActivity, t.index, folder)
-                                    runOnUiThread {
-                                        t.sampleStatus = "$label (${res.message})"
-                                        rebuildTrackList()
-                                        rebuildInstrumentPanel()
-                                    }
-                                }
-                            }
-                        }, LinearLayout.LayoutParams(0, 74, 1f).apply { marginEnd = 6 })
-                    }
-                    card.addView(choirRow)
-                }
-                card.addView(Button(this).apply {
-                    text = "Load Custom SFZ / WAV Folder"
-                    setTextColor(Color.WHITE)
-                    background = pillDrawable("#0284C7", "#38BDF8", 12f)
-                    setOnClickListener { folderPicker.launch(null) }
-                })
-                instrumentPanel.addView(card)
                 addSamplerAdsrCard(instrumentPanel, t)
             }
         }

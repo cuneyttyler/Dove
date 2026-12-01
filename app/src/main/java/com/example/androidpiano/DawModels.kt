@@ -18,7 +18,7 @@ data class InstrumentCatalogItem(
 
 object InstrumentCatalog {
     val items = listOf(
-        InstrumentCatalogItem("grand", "Dove Grand Piano", "Keys", DawEngineType.GRAND, null, "#F59E0B"),
+        InstrumentCatalogItem("grand", "Dove Grand Piano", "Keys", DawEngineType.GRAND, "piano", "#F59E0B"),
         InstrumentCatalogItem("polysynth", "Dove PolySynth", "Synth", DawEngineType.POLYSYNTH, null, "#38BDF8"),
         InstrumentCatalogItem("pads", "Dove Drum Pads", "Drums", DawEngineType.PADS, "pads", "#EF4444"),
         InstrumentCatalogItem("violin", "Dove Solo Violin", "Strings", DawEngineType.SAMPLER, "violin", "#A855F7"),
@@ -34,8 +34,7 @@ object InstrumentCatalog {
         InstrumentCatalogItem("erhu", "Dove Erhu", "Ethnic", DawEngineType.SAMPLER, "erhu", "#14B8A6"),
         InstrumentCatalogItem("choir_mixed", "Dove Choir (Mixed)", "Choir", DawEngineType.SAMPLER, "choir_mixed", "#F472B6"),
         InstrumentCatalogItem("choir_female", "Dove Choir (Female)", "Choir", DawEngineType.SAMPLER, "choir_female", "#F472B6"),
-        InstrumentCatalogItem("choir_male", "Dove Choir (Male)", "Choir", DawEngineType.SAMPLER, "choir_male", "#60A5FA"),
-        InstrumentCatalogItem("custom", "Custom SFZ / WAV", "Sampler", DawEngineType.SAMPLER, null, "#64748B")
+        InstrumentCatalogItem("choir_male", "Dove Choir (Male)", "Choir", DawEngineType.SAMPLER, "choir_male", "#60A5FA")
     )
 }
 

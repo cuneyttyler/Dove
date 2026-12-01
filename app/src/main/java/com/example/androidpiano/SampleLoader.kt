@@ -168,7 +168,10 @@ object SampleLoader {
             if (velLayer != 2 || (keyIdx % 2 != 0)) continue
 
             val entry = entries[i]
-            val maxFrames = minOf(entry.numFrames, entry.sampleRate * 8)
+            val nextOff = if (i + 1 < entries.size) entries[i + 1].offset else Long.MAX_VALUE
+            val availFrames = ((nextOff - entry.offset) / (2L * entry.channels)).toInt().coerceAtLeast(0)
+            val maxFrames = minOf(entry.numFrames, availFrames, entry.sampleRate * 8)
+            if (maxFrames <= 16) continue
             val byteCount = maxFrames * entry.channels * 2
             val pcmBuf = ByteBuffer.allocate(byteCount).order(ByteOrder.LITTLE_ENDIAN)
             var readTotal = 0
