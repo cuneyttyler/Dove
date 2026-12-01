@@ -134,9 +134,7 @@ void DoveEngine::setSamplerAdsr(int trackIdx, float a, float d, float s, float r
 
 void DoveEngine::setSynthFxSlot(int trackIdx, int slotIdx, FxType type, bool enabled) {
     if (trackIdx < 0 || trackIdx >= kMaxTracks || slotIdx < 0 || slotIdx >= 3) return;
-    auto& slot = mTracks[trackIdx].synth.synthFx[slotIdx];
-    slot.type = type;
-    slot.enabled = enabled;
+    mTracks[trackIdx].synth.synthFx[slotIdx].configure(type, enabled, mSampleRate);
 }
 
 void DoveEngine::setSynthFxParam(int trackIdx, int slotIdx, int paramId, float value) {
@@ -148,9 +146,7 @@ void DoveEngine::setSynthFxParam(int trackIdx, int slotIdx, int paramId, float v
 
 void DoveEngine::setFxSlot(int trackIdx, int slotIdx, FxType type, bool enabled) {
     if (trackIdx < 0 || trackIdx >= kMaxTracks || slotIdx < 0 || slotIdx >= 8) return;
-    auto& slot = mTracks[trackIdx].fx[slotIdx];
-    slot.type = type;
-    slot.enabled = enabled;
+    mTracks[trackIdx].fx[slotIdx].configure(type, enabled, mSampleRate);
 }
 
 void DoveEngine::setFxParam(int trackIdx, int slotIdx, int paramId, float value) {
@@ -169,8 +165,7 @@ void DoveEngine::setMasterVolume(float vol) { mMasterVolume = std::clamp(vol, 0.
 void DoveEngine::setMasterPan(float pan) { mMasterPan = std::clamp(pan, -1.0f, 1.0f); }
 void DoveEngine::setMasterFxSlot(int slotIdx, FxType type, bool enabled) {
     if (slotIdx < 0 || slotIdx >= 8) return;
-    mMasterFx[slotIdx].type = type;
-    mMasterFx[slotIdx].enabled = enabled;
+    mMasterFx[slotIdx].configure(type, enabled, mSampleRate);
 }
 void DoveEngine::setMasterFxParam(int slotIdx, int paramId, float value) {
     if (slotIdx < 0 || slotIdx >= 8 || paramId < 0 || paramId >= 8) return;
@@ -358,7 +353,7 @@ oboe::DataCallbackResult DoveEngine::onAudioReady(
         }
 
         for (auto& slot : track.fx) {
-            slot.process(mTrackL.data(), mTrackR.data(), frames, mSampleRate);
+            slot.process(mTrackL.data(), mTrackR.data(), frames, mSampleRate, bpm);
         }
 
         float gainL = track.volume * (1.0f - std::max(0.0f, track.pan));
@@ -390,7 +385,7 @@ oboe::DataCallbackResult DoveEngine::onAudioReady(
     }
 
     for (auto& slot : mMasterFx) {
-        slot.process(mMasterL.data(), mMasterR.data(), frames, mSampleRate);
+        slot.process(mMasterL.data(), mMasterR.data(), frames, mSampleRate, bpm);
     }
 
     float mGainL = mMasterVolume * 1.45f * (1.0f - std::max(0.0f, mMasterPan));

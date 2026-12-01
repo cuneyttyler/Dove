@@ -92,6 +92,7 @@ object ProjectManager {
         masterFxParams: Array<FloatArray>? = null
     ): String {
         val root = JSONObject()
+        root.put("v", 2)
         root.put("name", name)
         root.put("bpm", bpm.toDouble())
         root.put("rangeStartStep", rangeStartStep)
@@ -147,7 +148,9 @@ object ProjectManager {
             sj.put("vA", s.volAttack.toDouble()); sj.put("vD", s.volDecay.toDouble()); sj.put("vS", s.volSustain.toDouble()); sj.put("vR", s.volRelease.toDouble())
             sj.put("mA", s.modAttack.toDouble()); sj.put("mD", s.modDecay.toDouble()); sj.put("mS", s.modSustain.toDouble()); sj.put("mR", s.modRelease.toDouble())
             sj.put("lfo1On", s.lfo1Enabled); sj.put("lfo1W", s.lfo1Wave); sj.put("lfo1R", s.lfo1Rate.toDouble())
+            sj.put("lfo1A", s.lfo1Amount.toDouble()); sj.put("lfo1Sy", s.lfo1Sync); sj.put("lfo1Sr", s.lfo1SyncRateIdx)
             sj.put("lfo2On", s.lfo2Enabled); sj.put("lfo2W", s.lfo2Wave); sj.put("lfo2R", s.lfo2Rate.toDouble())
+            sj.put("lfo2A", s.lfo2Amount.toDouble()); sj.put("lfo2Sy", s.lfo2Sync); sj.put("lfo2Sr", s.lfo2SyncRateIdx)
             sj.put("arpOn", s.arpEnabled); sj.put("arpM", s.arpMode); sj.put("arpR", s.arpRateIdx); sj.put("arpO", s.arpOctaves); sj.put("arpG", s.arpGate.toDouble())
             val ms = JSONArray(); val mt = JSONArray(); val ma = JSONArray()
             for (k in 0 until 8) { ms.put(s.modSources[k]); mt.put(s.modTargets[k]); ma.put(s.modAmounts[k].toDouble()) }
@@ -263,6 +266,7 @@ object ProjectManager {
     fun parseProjectJson(jsonStr: String): LoadedProject? {
         return try {
             val root = JSONObject(jsonStr)
+            val schemaVer = root.optInt("v", 1)
             val name = root.optString("name", "Project")
             val bpm = root.optDouble("bpm", 120.0).toFloat()
             val rangeStart = root.optInt("rangeStartStep", 0)
@@ -278,7 +282,9 @@ object ProjectManager {
                 val fj = mFxArr.getJSONObject(j)
                 val pArr = fj.optJSONArray("params") ?: JSONArray()
                 val params = FloatArray(8) { idx ->
-                    if (idx < pArr.length()) pArr.getDouble(idx).toFloat() else 0.45f
+                    if (idx < pArr.length()) pArr.getDouble(idx).toFloat() else when (idx) {
+                        6 -> 0f; 7 -> 4f / 7f; else -> 0.45f
+                    }
                 }
                 mFxList.add(Triple(fj.getInt("slot"), fj.getInt("fxId"), params))
             }
@@ -319,7 +325,9 @@ object ProjectManager {
                     val fj = fxArr.getJSONObject(j)
                     val pArr = fj.optJSONArray("params") ?: JSONArray()
                     val params = FloatArray(8) { idx ->
-                        if (idx < pArr.length()) pArr.getDouble(idx).toFloat() else 0.5f
+                        if (idx < pArr.length()) pArr.getDouble(idx).toFloat() else when (idx) {
+                            6 -> 0f; 7 -> 4f / 7f; else -> 0.45f
+                        }
                     }
                     fxList.add(Triple(fj.getInt("slot"), fj.getInt("fxId"), params))
                 }
@@ -368,12 +376,20 @@ object ProjectManager {
                         lfo1Enabled = sj.optBoolean("lfo1On", true),
                         lfo1Wave = sj.optInt("lfo1W", 0),
                         lfo1Rate = sj.optDouble("lfo1R", 0.2).toFloat(),
+                        lfo1Amount = sj.optDouble("lfo1A", 1.0).toFloat(),
+                        lfo1Sync = sj.optBoolean("lfo1Sy", false),
+                        lfo1SyncRateIdx = sj.optInt("lfo1Sr", 4).coerceIn(0, 7),
                         lfo2Enabled = sj.optBoolean("lfo2On", true),
                         lfo2Wave = sj.optInt("lfo2W", 1),
                         lfo2Rate = sj.optDouble("lfo2R", 0.1).toFloat(),
+                        lfo2Amount = sj.optDouble("lfo2A", 1.0).toFloat(),
+                        lfo2Sync = sj.optBoolean("lfo2Sy", false),
+                        lfo2SyncRateIdx = sj.optInt("lfo2Sr", 3).coerceIn(0, 7),
                         arpEnabled = sj.optBoolean("arpOn", false),
                         arpMode = sj.optInt("arpM", 0),
-                        arpRateIdx = sj.optInt("arpR", 2),
+                        arpRateIdx = sj.optInt("arpR", if (schemaVer < 2) 2 else 6).let { r ->
+                            if (schemaVer < 2 && r in 0..3) r + 4 else r.coerceIn(0, 7)
+                        },
                         arpOctaves = sj.optInt("arpO", 2),
                         arpGate = sj.optDouble("arpG", 0.65).toFloat()
                     )

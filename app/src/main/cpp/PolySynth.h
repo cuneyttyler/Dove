@@ -107,9 +107,15 @@ public:
     bool lfo1Enabled = true;
     int lfo1Wave = 0; // 0=Sin,1=Tri,2=Saw,3=Sqr,4=S&H
     float lfo1Rate = 2.5f; // Hz
+    float lfo1Amount = 1.0f;
+    bool lfo1Sync = false;
+    int lfo1SyncRateIdx = 4; // 0=4, 1=2, 2=1, 3=1/2, 4=1/4, 5=1/8, 6=1/16, 7=1/32
     bool lfo2Enabled = true;
     int lfo2Wave = 1;
     float lfo2Rate = 0.8f;
+    float lfo2Amount = 1.0f;
+    bool lfo2Sync = false;
+    int lfo2SyncRateIdx = 3; // 1/2
 
     // 8 Mod Matrix Slots
     std::array<ModSlot, 8> modMatrix{{
@@ -126,7 +132,7 @@ public:
     // Arpeggiator
     bool arpEnabled = false;
     int arpMode = 0;     // 0=Up, 1=Down, 2=UpDown, 3=Random, 4=Chord
-    int arpRateIdx = 2;  // 0=1/4, 1=1/8, 2=1/16, 3=1/32
+    int arpRateIdx = 6;  // 0=4, 1=2, 2=1, 3=1/2, 4=1/4, 5=1/8, 6=1/16, 7=1/32
     int arpOctaves = 2;  // 1..4
     float arpGate = 0.65f;
 
@@ -168,11 +174,17 @@ public:
             case 26: lfo2Rate = 0.1f + value * 18.0f; break;
             case 27: arpEnabled = value >= 0.5f; if (!arpEnabled) releaseArpNotes(); break;
             case 28: arpMode = std::clamp(static_cast<int>(value), 0, 4); break;
-            case 29: arpRateIdx = std::clamp(static_cast<int>(value), 0, 3); break;
+            case 29: arpRateIdx = std::clamp(static_cast<int>(value), 0, 7); break;
             case 30: arpOctaves = std::clamp(static_cast<int>(value), 1, 4); break;
             case 31: arpGate = std::clamp(value, 0.1f, 0.95f); break;
             case 32: lfo1Enabled = value >= 0.5f; break;
             case 33: lfo2Enabled = value >= 0.5f; break;
+            case 34: lfo1Amount = std::clamp(value, 0.0f, 1.0f); break;
+            case 35: lfo2Amount = std::clamp(value, 0.0f, 1.0f); break;
+            case 36: lfo1Sync = value >= 0.5f; break;
+            case 37: lfo1SyncRateIdx = std::clamp(static_cast<int>(value), 0, 7); break;
+            case 38: lfo2Sync = value >= 0.5f; break;
+            case 39: lfo2SyncRateIdx = std::clamp(static_cast<int>(value), 0, 7); break;
             default: {
                 if (id >= 40 && id < 64) {
                     int slot = (id - 40) / 3;
@@ -219,10 +231,14 @@ public:
         }
 
         // Step global LFOs
-        double lfo1Inc = lfo1Rate / sr;
-        double lfo2Inc = lfo2Rate / sr;
-        float lfo1Val = lfo1Enabled ? evalLfo(mLfo1Phase, lfo1Wave, mRng) : 0.0f;
-        float lfo2Val = lfo2Enabled ? evalLfo(mLfo2Phase, lfo2Wave, mRng) : 0.0f;
+        static constexpr double kSyncBeats[8] = {16.0, 8.0, 4.0, 2.0, 1.0, 0.5, 0.25, 0.125};
+        double effBpm = std::max(40.0f, bpm);
+        double lfo1Hz = lfo1Sync ? ((effBpm / 60.0) / kSyncBeats[std::clamp(lfo1SyncRateIdx, 0, 7)]) : lfo1Rate;
+        double lfo2Hz = lfo2Sync ? ((effBpm / 60.0) / kSyncBeats[std::clamp(lfo2SyncRateIdx, 0, 7)]) : lfo2Rate;
+        double lfo1Inc = lfo1Hz / sr;
+        double lfo2Inc = lfo2Hz / sr;
+        float lfo1Val = lfo1Enabled ? evalLfo(mLfo1Phase, lfo1Wave, mRng) * lfo1Amount : 0.0f;
+        float lfo2Val = lfo2Enabled ? evalLfo(mLfo2Phase, lfo2Wave, mRng) * lfo2Amount : 0.0f;
         mLfo1Phase += lfo1Inc * numFrames;
         if (mLfo1Phase >= 1.0) mLfo1Phase -= std::floor(mLfo1Phase);
         mLfo2Phase += lfo2Inc * numFrames;
@@ -327,7 +343,7 @@ public:
         }
 
         for (auto& slot : synthFx) {
-            slot.process(synthL.data(), synthR.data(), frames, sr);
+            slot.process(synthL.data(), synthR.data(), frames, sr, bpm);
         }
 
         for (int i = 0; i < frames; ++i) {
@@ -401,8 +417,8 @@ private:
     }
 
     void stepArp(int numFrames, int sr, float bpm) {
-        static constexpr double divTable[4] = {1.0, 0.5, 0.25, 0.125};
-        double stepSec = (60.0 / bpm) * divTable[arpRateIdx];
+        static constexpr double divTable[8] = {16.0, 8.0, 4.0, 2.0, 1.0, 0.5, 0.25, 0.125};
+        double stepSec = (60.0 / std::max(40.0f, bpm)) * divTable[std::clamp(arpRateIdx, 0, 7)];
         double dt = static_cast<double>(numFrames) / sr;
         mArpTimer += dt;
 

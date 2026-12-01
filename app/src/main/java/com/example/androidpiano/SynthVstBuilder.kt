@@ -13,6 +13,7 @@ import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.Spinner
 import android.widget.TextView
+import kotlin.math.roundToInt
 
 object SynthVstBuilder {
 
@@ -338,59 +339,57 @@ object SynthVstBuilder {
     private fun buildLfoAndMod(context: Context, parent: LinearLayout, track: DawTrackState) {
         val s = track.synth
 
-        // LFO 1 with ON/OFF toggle
-        val lfo1Vis = LfoView(context).apply { title = "LFO 1"; lfoWave = s.lfo1Wave; rate = s.lfo1Rate; alpha = if (s.lfo1Enabled) 1f else 0.4f }
-        val lfo1Right = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        val lfo1Top = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-        lfo1Top.addView(Button(context).apply {
-            text = if (s.lfo1Enabled) "LFO 1: ON" else "LFO 1: OFF"
-            textSize = 11f
-            setTextColor(Color.WHITE)
-            background = cardDrawable(if (s.lfo1Enabled) "#6D28D9" else "#1E2334", if (s.lfo1Enabled) "#A78BFA" else "#475569", 10f)
-            setOnClickListener {
-                beforeEditCb?.invoke()
-                s.lfo1Enabled = !s.lfo1Enabled
-                AudioEngine.nativeSetSynthParam(track.index, 32, if (s.lfo1Enabled) 1f else 0f)
-                build(context, parent, track) {}
-            }
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, 64))
-        lfo1Right.addView(lfo1Top)
-        addSpinner(context, lfo1Right, "Wave", SynthPresets.lfoWaves, s.lfo1Wave) {
-            s.lfo1Wave = it; lfo1Vis.lfoWave = it
-            AudioEngine.nativeSetSynthParam(track.index, 23, it.toFloat())
-        }
-        lfo1Right.addView(makeAutoKnob(context, "Rate", s.lfo1Rate, "#A78BFA", 8) {
-            s.lfo1Rate = it; lfo1Vis.rate = it
-            AudioEngine.nativeSetSynthParam(track.index, 24, it)
-        })
-        parent.addView(splitCard(context, "LFO 1", lfo1Vis, lfo1Right, 175))
+        buildLfoCard(
+            context = context,
+            parent = parent,
+            track = track,
+            title = "LFO 1",
+            enabled = s.lfo1Enabled,
+            wave = s.lfo1Wave,
+            rate = s.lfo1Rate,
+            amount = s.lfo1Amount,
+            sync = s.lfo1Sync,
+            syncRateIdx = s.lfo1SyncRateIdx,
+            waveParamId = 23,
+            rateParamId = 24,
+            enableParamId = 32,
+            amountParamId = 34,
+            syncParamId = 36,
+            syncRateParamId = 37,
+            rateAutoParamId = 8,
+            onToggleEnable = { s.lfo1Enabled = !s.lfo1Enabled; s.lfo1Enabled },
+            onWave = { s.lfo1Wave = it },
+            onRate = { s.lfo1Rate = it },
+            onAmount = { s.lfo1Amount = it },
+            onToggleSync = { s.lfo1Sync = !s.lfo1Sync; s.lfo1Sync },
+            onSyncRate = { s.lfo1SyncRateIdx = it }
+        )
 
-        // LFO 2 with ON/OFF toggle
-        val lfo2Vis = LfoView(context).apply { title = "LFO 2"; lfoWave = s.lfo2Wave; rate = s.lfo2Rate; alpha = if (s.lfo2Enabled) 1f else 0.4f }
-        val lfo2Right = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        val lfo2Top = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-        lfo2Top.addView(Button(context).apply {
-            text = if (s.lfo2Enabled) "LFO 2: ON" else "LFO 2: OFF"
-            textSize = 11f
-            setTextColor(Color.WHITE)
-            background = cardDrawable(if (s.lfo2Enabled) "#6D28D9" else "#1E2334", if (s.lfo2Enabled) "#A78BFA" else "#475569", 10f)
-            setOnClickListener {
-                beforeEditCb?.invoke()
-                s.lfo2Enabled = !s.lfo2Enabled
-                AudioEngine.nativeSetSynthParam(track.index, 33, if (s.lfo2Enabled) 1f else 0f)
-                build(context, parent, track) {}
-            }
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, 64))
-        lfo2Right.addView(lfo2Top)
-        addSpinner(context, lfo2Right, "Wave", SynthPresets.lfoWaves, s.lfo2Wave) {
-            s.lfo2Wave = it; lfo2Vis.lfoWave = it
-            AudioEngine.nativeSetSynthParam(track.index, 25, it.toFloat())
-        }
-        lfo2Right.addView(makeKnob(context, "Rate", s.lfo2Rate, "#A78BFA") {
-            s.lfo2Rate = it; lfo2Vis.rate = it
-            AudioEngine.nativeSetSynthParam(track.index, 26, it)
-        })
-        parent.addView(splitCard(context, "LFO 2", lfo2Vis, lfo2Right, 175))
+        buildLfoCard(
+            context = context,
+            parent = parent,
+            track = track,
+            title = "LFO 2",
+            enabled = s.lfo2Enabled,
+            wave = s.lfo2Wave,
+            rate = s.lfo2Rate,
+            amount = s.lfo2Amount,
+            sync = s.lfo2Sync,
+            syncRateIdx = s.lfo2SyncRateIdx,
+            waveParamId = 25,
+            rateParamId = 26,
+            enableParamId = 33,
+            amountParamId = 35,
+            syncParamId = 38,
+            syncRateParamId = 39,
+            rateAutoParamId = null,
+            onToggleEnable = { s.lfo2Enabled = !s.lfo2Enabled; s.lfo2Enabled },
+            onWave = { s.lfo2Wave = it },
+            onRate = { s.lfo2Rate = it },
+            onAmount = { s.lfo2Amount = it },
+            onToggleSync = { s.lfo2Sync = !s.lfo2Sync; s.lfo2Sync },
+            onSyncRate = { s.lfo2SyncRateIdx = it }
+        )
 
         parent.addView(sectionTitle(context, "MODULATION MATRIX (8 Slots • Or long-tap any synth knob)"))
         for (slot in 0 until 8) {
@@ -470,13 +469,46 @@ object SynthVstBuilder {
             addSpinner(context, right, "FX ${slot + 1}", fxList.map { it.displayName }, cur.ordinal) { pos ->
                 val chosen = fxList[pos]
                 if (s.synthFxSlots[slot] != chosen) {
+                    beforeEditCb?.invoke()
                     s.synthFxSlots[slot] = chosen
                     AudioEngine.nativeSetSynthFxSlot(track.index, slot, chosen.id, chosen != DawFx.NONE)
+                    for (p in 0 until 8) {
+                        AudioEngine.nativeSetSynthFxParam(track.index, slot, p, s.synthFxParams[slot][p])
+                    }
                     build(context, parent, track) {}
                 }
             }
+            val synced = cur.supportsSync && s.synthFxParams[slot][6] >= 0.75f
+            if (cur.supportsSync) {
+                val syncRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+                syncRow.addView(Button(context).apply {
+                    text = if (synced) "Sync: ON" else "Sync: OFF"
+                    textSize = 10f
+                    setTextColor(Color.WHITE)
+                    background = cardDrawable(if (synced) "#0284C7" else "#1E2334", if (synced) "#38BDF8" else "#475569", 8f)
+                    setOnClickListener {
+                        beforeEditCb?.invoke()
+                        val next = if (synced) 0f else 1f
+                        s.synthFxParams[slot][6] = next
+                        AudioEngine.nativeSetSynthFxParam(track.index, slot, 6, next)
+                        AudioEngine.nativeSetSynthFxParam(track.index, slot, 7, s.synthFxParams[slot][7])
+                        build(context, parent, track) {}
+                    }
+                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, 56).apply { marginEnd = 8 })
+                if (synced) {
+                    val curIdx = (s.synthFxParams[slot][7] * 7f).roundToInt().coerceIn(0, 7)
+                    addSpinner(context, syncRow, "Rate", SynthPresets.syncRateNames, curIdx) { sel ->
+                        val norm = sel / 7f
+                        s.synthFxParams[slot][7] = norm
+                        vis.invalidate()
+                        AudioEngine.nativeSetSynthFxParam(track.index, slot, 7, norm)
+                    }
+                }
+                right.addView(syncRow)
+            }
             val kRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             cur.paramNames.forEachIndexed { pid, pName ->
+                if (synced && pid == 0) return@forEachIndexed
                 kRow.addView(makeKnob(context, pName.substringBefore(' '), s.synthFxParams[slot][pid], "#8B5CF6") { v ->
                     s.synthFxParams[slot][pid] = v
                     vis.invalidate()
@@ -484,8 +516,108 @@ object SynthVstBuilder {
                 })
             }
             right.addView(kRow)
-            parent.addView(splitCard(context, "SYNTH FX SLOT ${slot + 1}", vis, right, 160))
+            parent.addView(splitCard(context, "SYNTH FX SLOT ${slot + 1}", vis, right, if (cur.supportsSync) 195 else 160))
         }
+    }
+
+    private fun buildLfoCard(
+        context: Context,
+        parent: LinearLayout,
+        track: DawTrackState,
+        title: String,
+        enabled: Boolean,
+        wave: Int,
+        rate: Float,
+        amount: Float,
+        sync: Boolean,
+        syncRateIdx: Int,
+        waveParamId: Int,
+        rateParamId: Int,
+        enableParamId: Int,
+        amountParamId: Int,
+        syncParamId: Int,
+        syncRateParamId: Int,
+        rateAutoParamId: Int?,
+        onToggleEnable: () -> Boolean,
+        onWave: (Int) -> Unit,
+        onRate: (Float) -> Unit,
+        onAmount: (Float) -> Unit,
+        onToggleSync: () -> Boolean,
+        onSyncRate: (Int) -> Unit
+    ) {
+        val vis = LfoView(context).apply {
+            this.title = title
+            this.lfoWave = wave
+            this.rate = rate
+            this.amount = amount
+            this.syncEnabled = sync
+            this.syncRateIdx = syncRateIdx
+            alpha = if (enabled) 1f else 0.4f
+        }
+        val right = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        val topRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        topRow.addView(Button(context).apply {
+            text = if (enabled) "$title: ON" else "$title: OFF"
+            textSize = 11f
+            setTextColor(Color.WHITE)
+            background = cardDrawable(if (enabled) "#6D28D9" else "#1E2334", if (enabled) "#A78BFA" else "#475569", 10f)
+            setOnClickListener {
+                beforeEditCb?.invoke()
+                val next = onToggleEnable()
+                AudioEngine.nativeSetSynthParam(track.index, enableParamId, if (next) 1f else 0f)
+                build(context, parent, track) {}
+            }
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, 60).apply { marginEnd = 8 })
+        topRow.addView(Button(context).apply {
+            text = if (sync) "Sync: ON" else "Sync: OFF"
+            textSize = 11f
+            setTextColor(Color.WHITE)
+            background = cardDrawable(if (sync) "#0284C7" else "#1E2334", if (sync) "#38BDF8" else "#475569", 10f)
+            setOnClickListener {
+                beforeEditCb?.invoke()
+                val next = onToggleSync()
+                AudioEngine.nativeSetSynthParam(track.index, syncParamId, if (next) 1f else 0f)
+                build(context, parent, track) {}
+            }
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, 60))
+        right.addView(topRow)
+
+        addSpinner(context, right, "Wave", SynthPresets.lfoWaves, wave) {
+            onWave(it)
+            vis.lfoWave = it
+            AudioEngine.nativeSetSynthParam(track.index, waveParamId, it.toFloat())
+        }
+        if (sync) {
+            addSpinner(context, right, "Rate", SynthPresets.syncRateNames, syncRateIdx) {
+                onSyncRate(it)
+                vis.syncRateIdx = it
+                AudioEngine.nativeSetSynthParam(track.index, syncRateParamId, it.toFloat())
+            }
+        }
+        val knobsRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        if (!sync) {
+            val rateKnob = if (rateAutoParamId != null) {
+                makeAutoKnob(context, "Rate", rate, "#A78BFA", rateAutoParamId) {
+                    onRate(it)
+                    vis.rate = it
+                    AudioEngine.nativeSetSynthParam(track.index, rateParamId, it)
+                }
+            } else {
+                makeKnob(context, "Rate", rate, "#A78BFA") {
+                    onRate(it)
+                    vis.rate = it
+                    AudioEngine.nativeSetSynthParam(track.index, rateParamId, it)
+                }
+            }
+            knobsRow.addView(rateKnob)
+        }
+        knobsRow.addView(makeKnob(context, "Amount", amount, "#38BDF8") {
+            onAmount(it)
+            vis.amount = it
+            AudioEngine.nativeSetSynthParam(track.index, amountParamId, it)
+        })
+        right.addView(knobsRow)
+        parent.addView(splitCard(context, title, vis, right, 210))
     }
 
     private fun cardDrawable(fillHex: String, strokeHex: String, radius: Float): GradientDrawable {

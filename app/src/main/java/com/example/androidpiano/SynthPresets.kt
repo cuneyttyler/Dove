@@ -22,7 +22,8 @@ object SynthPresets {
         "Osc 1 Lvl", "Osc 2 Lvl", "Sub Lvl", "Noise Lvl", "Drive", "Pan"
     )
     val arpModes = listOf("Up", "Down", "Up-Down", "Random", "Chord")
-    val arpRates = listOf("1/4", "1/8", "1/16", "1/32")
+    val syncRateNames = listOf("4", "2", "1", "1/2", "1/4", "1/8", "1/16", "1/32")
+    val arpRates = syncRateNames
     val categories = listOf("Pad", "Lead", "Sequence", "Arpeggiator", "Bass", "Keys")
 
     val all = listOf(
@@ -88,14 +89,14 @@ object SynthPresets {
             s.filterModel = 1; s.cutoff = 0.38f; s.resonance = 0.55f; s.filterDrive = 0.3f
             s.volAttack = 0.002f; s.volDecay = 0.18f; s.volSustain = 0.15f; s.volRelease = 0.12f
             s.modSources[0] = 3; s.modTargets[0] = 0; s.modAmounts[0] = 0.85f
-            s.arpEnabled = true; s.arpMode = 0; s.arpRateIdx = 2; s.arpOctaves = 2; s.arpGate = 0.55f
+            s.arpEnabled = true; s.arpMode = 0; s.arpRateIdx = 6; s.arpOctaves = 2; s.arpGate = 0.55f
             s.synthFxSlots[0] = DawFx.ECHO; s.synthFxParams[0][0] = 0.25f; s.synthFxParams[0][3] = 0.8f; s.synthFxParams[0][4] = 0.4f
         },
         SynthPreset("Retro Synthwave Pulse", "Sequence") { s ->
             s.osc1Wave = 5; s.osc2Wave = 2; s.osc1Detune = 0.25f
             s.filterModel = 0; s.cutoff = 0.58f; s.resonance = 0.35f
             s.volAttack = 0.005f; s.volDecay = 0.22f; s.volSustain = 0.25f; s.volRelease = 0.15f
-            s.arpEnabled = true; s.arpMode = 2; s.arpRateIdx = 2; s.arpOctaves = 2; s.arpGate = 0.65f
+            s.arpEnabled = true; s.arpMode = 2; s.arpRateIdx = 6; s.arpOctaves = 2; s.arpGate = 0.65f
             s.synthFxSlots[0] = DawFx.CHORUS; s.synthFxParams[0][2] = 0.45f
             s.synthFxSlots[1] = DawFx.VERB; s.synthFxParams[1][3] = 0.35f
         },
@@ -104,7 +105,7 @@ object SynthPresets {
             s.osc1Wave = 4; s.osc2Wave = 4; s.osc2Coarse = 0.75f
             s.filterModel = 1; s.cutoff = 0.68f; s.resonance = 0.38f
             s.volAttack = 0.004f; s.volDecay = 0.2f; s.volSustain = 0.35f; s.volRelease = 0.25f
-            s.arpEnabled = true; s.arpMode = 0; s.arpRateIdx = 2; s.arpOctaves = 3; s.arpGate = 0.5f
+            s.arpEnabled = true; s.arpMode = 0; s.arpRateIdx = 6; s.arpOctaves = 3; s.arpGate = 0.5f
             s.synthFxSlots[0] = DawFx.ECHO; s.synthFxParams[0][3] = 0.9f; s.synthFxParams[0][4] = 0.45f
             s.synthFxSlots[1] = DawFx.VERB; s.synthFxParams[1][3] = 0.4f
         },
@@ -112,7 +113,7 @@ object SynthPresets {
             s.osc1Wave = 7; s.osc2Wave = 0; s.fmAmount = 0.55f
             s.filterModel = 9; s.cutoff = 0.85f; s.resonance = 0.2f
             s.volAttack = 0.002f; s.volDecay = 0.3f; s.volSustain = 0.1f; s.volRelease = 0.45f
-            s.arpEnabled = true; s.arpMode = 2; s.arpRateIdx = 1; s.arpOctaves = 3; s.arpGate = 0.75f
+            s.arpEnabled = true; s.arpMode = 2; s.arpRateIdx = 5; s.arpOctaves = 3; s.arpGate = 0.75f
             s.synthFxSlots[0] = DawFx.VERB; s.synthFxParams[0][0] = 0.85f; s.synthFxParams[0][3] = 0.55f
         },
         // BASS
@@ -193,6 +194,12 @@ object SynthPresets {
         AudioEngine.nativeSetSynthParam(t, 31, s.arpGate)
         AudioEngine.nativeSetSynthParam(t, 32, if (s.lfo1Enabled) 1f else 0f)
         AudioEngine.nativeSetSynthParam(t, 33, if (s.lfo2Enabled) 1f else 0f)
+        AudioEngine.nativeSetSynthParam(t, 34, s.lfo1Amount)
+        AudioEngine.nativeSetSynthParam(t, 35, s.lfo2Amount)
+        AudioEngine.nativeSetSynthParam(t, 36, if (s.lfo1Sync) 1f else 0f)
+        AudioEngine.nativeSetSynthParam(t, 37, s.lfo1SyncRateIdx.toFloat())
+        AudioEngine.nativeSetSynthParam(t, 38, if (s.lfo2Sync) 1f else 0f)
+        AudioEngine.nativeSetSynthParam(t, 39, s.lfo2SyncRateIdx.toFloat())
         for (slot in 0 until 8) {
             AudioEngine.nativeSetSynthParam(t, 40 + slot * 3, s.modSources[slot].toFloat())
             AudioEngine.nativeSetSynthParam(t, 41 + slot * 3, s.modTargets[slot].toFloat())
@@ -201,7 +208,7 @@ object SynthPresets {
         for (slot in 0 until 3) {
             val fx = s.synthFxSlots[slot]
             AudioEngine.nativeSetSynthFxSlot(t, slot, fx.id, fx != DawFx.NONE)
-            for (p in fx.paramNames.indices) {
+            for (p in 0 until 8) {
                 AudioEngine.nativeSetSynthFxParam(t, slot, p, s.synthFxParams[slot][p])
             }
         }

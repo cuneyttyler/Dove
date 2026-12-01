@@ -31,7 +31,11 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.concurrent.thread
+import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
 
@@ -54,7 +58,7 @@ class MainActivity : AppCompatActivity() {
     private var masterVolume = 1.0f
     private val masterFxSlots = Array(8) { DawFx.NONE }
     private val masterFxEnabled = BooleanArray(8) { true }
-    private val masterFxParams = Array(8) { FloatArray(8) { 0.45f } }
+    private val masterFxParams = Array(8) { DawFx.defaultParamArray() }
     private var selectedClipId: Long? = null
     private var copiedClip: DawClip? = null
     private var copiedClips: List<Triple<Int, Int, DawClip>> = emptyList() // (trackOffset, stepOffset, clipSnapshot)
@@ -733,9 +737,9 @@ class MainActivity : AppCompatActivity() {
             loadEmptyProject()
             dlg.dismiss()
         })
-        layout.addView(styledDialogBtn("Open Project from File / Folder...", "#1E293B") {
+        layout.addView(styledDialogBtn("Open Project from Folder...", "#1E293B") {
             dlg.dismiss()
-            projectFilePicker.launch(arrayOf("*/*"))
+            showOpenProjectDialog()
         })
 
         if (recent.isNotEmpty()) {
@@ -752,6 +756,113 @@ class MainActivity : AppCompatActivity() {
                 })
             }
         }
+        dlg.show()
+        dlg.window?.setBackgroundDrawable(pillDrawable("#131822", "#334155", 16f))
+    }
+
+    private fun showOpenProjectDialog() {
+        val projectsDir = ProjectManager.getProjectsDir(this)
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(36, 24, 36, 20)
+        }
+        layout.addView(TextView(this).apply {
+            text = "Open Dove Project"
+            textSize = 18f
+            setTextColor(Color.parseColor("#38BDF8"))
+            setPadding(0, 0, 0, 4)
+        })
+        layout.addView(TextView(this).apply {
+            text = projectsDir.absolutePath
+            textSize = 11f
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(0, 0, 0, 12)
+        })
+
+        val dlg = AlertDialog.Builder(this)
+            .setView(layout)
+            .setCancelable(true)
+            .create()
+
+        val listContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+
+        fun refreshProjectRows() {
+            listContainer.removeAllViews()
+            val files = ProjectManager.listRecentProjects(this)
+            if (files.isEmpty()) {
+                listContainer.addView(TextView(this).apply {
+                    text = "No saved .dove projects found in this folder yet."
+                    textSize = 13f
+                    setTextColor(Color.parseColor("#94A3B8"))
+                    setPadding(8, 16, 8, 16)
+                })
+                return
+            }
+            for (f in files) {
+                val kb = (f.length() / 1024L).coerceAtLeast(1L)
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(12, 10, 12, 10)
+                    background = pillDrawable("#171E2B", "#283244", 10f)
+                }
+                val info = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                info.addView(TextView(this).apply {
+                    text = f.nameWithoutExtension
+                    textSize = 14f
+                    setTextColor(Color.WHITE)
+                })
+                info.addView(TextView(this).apply {
+                    text = "${f.name}  •  ${fmt.format(Date(f.lastModified()))}  •  ${kb} KB"
+                    textSize = 11f
+                    setTextColor(Color.parseColor("#94A3B8"))
+                })
+                row.addView(info)
+                row.addView(Button(this).apply {
+                    text = "Open"
+                    textSize = 11f
+                    setTextColor(Color.WHITE)
+                    setBackgroundColor(Color.parseColor("#0284C7"))
+                    setOnClickListener {
+                        val loaded = ProjectManager.loadProjectFromFile(f)
+                        if (loaded != null) {
+                            applyLoadedProject(loaded)
+                            dlg.dismiss()
+                        } else {
+                            Toast.makeText(this@MainActivity, "Failed to read ${f.name}", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, 68).apply { marginStart = 8 })
+                row.addView(Button(this).apply {
+                    text = "Del"
+                    textSize = 11f
+                    setTextColor(Color.WHITE)
+                    setBackgroundColor(Color.parseColor("#7F1D1D"))
+                    setOnClickListener {
+                        f.delete()
+                        refreshProjectRows()
+                    }
+                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, 68).apply { marginStart = 6 })
+
+                listContainer.addView(row, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = 8 })
+            }
+        }
+        refreshProjectRows()
+
+        val scroll = ScrollView(this).apply {
+            addView(listContainer)
+        }
+        layout.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 460))
+
+        layout.addView(styledDialogBtn("Browse Device Storage...", "#1E293B") {
+            dlg.dismiss()
+            projectFilePicker.launch(arrayOf("*/*"))
+        })
         dlg.show()
         dlg.window?.setBackgroundDrawable(pillDrawable("#131822", "#334155", 16f))
     }
@@ -831,7 +942,9 @@ class MainActivity : AppCompatActivity() {
         dst.volAttack = src.volAttack; dst.volDecay = src.volDecay; dst.volSustain = src.volSustain; dst.volRelease = src.volRelease
         dst.modAttack = src.modAttack; dst.modDecay = src.modDecay; dst.modSustain = src.modSustain; dst.modRelease = src.modRelease
         dst.lfo1Enabled = src.lfo1Enabled; dst.lfo1Wave = src.lfo1Wave; dst.lfo1Rate = src.lfo1Rate
+        dst.lfo1Amount = src.lfo1Amount; dst.lfo1Sync = src.lfo1Sync; dst.lfo1SyncRateIdx = src.lfo1SyncRateIdx
         dst.lfo2Enabled = src.lfo2Enabled; dst.lfo2Wave = src.lfo2Wave; dst.lfo2Rate = src.lfo2Rate
+        dst.lfo2Amount = src.lfo2Amount; dst.lfo2Sync = src.lfo2Sync; dst.lfo2SyncRateIdx = src.lfo2SyncRateIdx
         dst.arpEnabled = src.arpEnabled; dst.arpMode = src.arpMode; dst.arpRateIdx = src.arpRateIdx; dst.arpOctaves = src.arpOctaves; dst.arpGate = src.arpGate
         for (k in 0 until 8) {
             dst.modSources[k] = src.modSources[k]
@@ -904,7 +1017,7 @@ class MainActivity : AppCompatActivity() {
             masterFxSlots[sl] = fx
             masterFxParams[sl] = params.copyOf()
             AudioEngine.nativeSetMasterFxSlot(sl, fx.id, true)
-            for (p in fx.paramNames.indices) AudioEngine.nativeSetMasterFxParam(sl, p, params[p])
+            for (p in 0 until 8) AudioEngine.nativeSetMasterFxParam(sl, p, params[p])
         }
 
         for (spec in proj.trackSpecs) {
@@ -963,7 +1076,7 @@ class MainActivity : AppCompatActivity() {
                 t.fxSlots[slot] = fx
                 t.fxParams[slot] = params.copyOf()
                 AudioEngine.nativeSetFxSlot(t.index, slot, fx.id, true)
-                for (p in fx.paramNames.indices) {
+                for (p in 0 until 8) {
                     AudioEngine.nativeSetFxParam(t.index, slot, p, params[p])
                 }
             }
@@ -1295,7 +1408,7 @@ class MainActivity : AppCompatActivity() {
                 when (item.itemId) {
                     1 -> showStartupProjectDialog()
                     2 -> showSaveDialog()
-                    3 -> projectFilePicker.launch(arrayOf("*/*"))
+                    3 -> showOpenProjectDialog()
                     4 -> showExportDialog()
                 }
                 true
@@ -1593,7 +1706,7 @@ class MainActivity : AppCompatActivity() {
         masterFxSlots[slot] = fx
         masterFxEnabled[slot] = true
         AudioEngine.nativeSetMasterFxSlot(slot, fx.id, true)
-        for (p in fx.paramNames.indices) {
+        for (p in 0 until 8) {
             AudioEngine.nativeSetMasterFxParam(slot, p, masterFxParams[slot][p])
         }
         rebuildTrackList()
@@ -1609,7 +1722,7 @@ class MainActivity : AppCompatActivity() {
         t.fxSlots[slot] = fx
         t.fxEnabled[slot] = true
         AudioEngine.nativeSetFxSlot(t.index, slot, fx.id, true)
-        for (p in fx.paramNames.indices) {
+        for (p in 0 until 8) {
             AudioEngine.nativeSetFxParam(t.index, slot, p, t.fxParams[slot][p])
         }
         rebuildTrackList()
@@ -2363,7 +2476,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun rebuildFxPanel() {
         fxPanel.removeAllViews()
-        val fxList = DawFx.values()
         if (isMasterSelected) {
             fxPanel.addView(TextView(this).apply {
                 text = "MASTER BUS FX RACK (8 SLOTS)"
@@ -2372,177 +2484,178 @@ class MainActivity : AppCompatActivity() {
                 setPadding(0, 0, 0, 8)
             })
             for (slot in 0 until 8) {
-                val currentFx = masterFxSlots[slot]
-                val card = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(10, 8, 10, 10)
-                    background = pillDrawable("#171E2B", if (currentFx != DawFx.NONE) "#F59E0B" else "#283244", 12f)
-                }
-                val topRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                topRow.addView(TextView(this).apply {
-                    text = "Master ${slot + 1}: "
-                    setTextColor(Color.parseColor("#F59E0B"))
-                    textSize = 12f
-                    setPadding(0, 10, 8, 0)
-                })
-                topRow.addView(Spinner(this).apply {
-                    adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, fxList.map { it.displayName })
-                    setSelection(currentFx.ordinal)
-                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                    onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                        override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
-                            val chosen = fxList[pos]
-                            if (masterFxSlots[slot] != chosen) {
-                                pushUndoSnapshot()
-                                masterFxSlots[slot] = chosen
-                                AudioEngine.nativeSetMasterFxSlot(slot, chosen.id, chosen != DawFx.NONE)
-                                rebuildTrackList()
-                                rebuildFxPanel()
-                            }
-                        }
-                        override fun onNothingSelected(p: AdapterView<*>?) {}
-                    }
-                })
-                if (currentFx != DawFx.NONE) {
-                    topRow.addView(Button(this).apply {
-                        text = if (masterFxEnabled[slot]) "ON" else "OFF"
-                        textSize = 10f
-                        setTextColor(Color.WHITE)
-                        background = pillDrawable(if (masterFxEnabled[slot]) "#6D28D9" else "#475569", if (masterFxEnabled[slot]) "#A78BFA" else "#334155", 8f)
-                        setOnClickListener {
-                            pushUndoSnapshot()
-                            masterFxEnabled[slot] = !masterFxEnabled[slot]
-                            AudioEngine.nativeSetMasterFxSlot(slot, currentFx.id, masterFxEnabled[slot])
-                            rebuildFxPanel()
-                        }
-                    }, LinearLayout.LayoutParams(86, 60))
-                }
-                card.addView(topRow)
-                if (currentFx != DawFx.NONE) {
-                    val vis = FxVisualView(this).apply {
-                        fxType = currentFx
-                        params = masterFxParams[slot]
-                    }
-                    val knobRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                    currentFx.paramNames.forEachIndexed { pid, pName ->
-                        knobRow.addView(RotaryKnobView(this).apply {
-                            label = pName.substringBefore(' ')
-                            value = masterFxParams[slot][pid]
-                            onDragStart = { pushUndoSnapshot() }
-                            onValueChanged = { v ->
-                                masterFxParams[slot][pid] = v
-                                vis.invalidate()
-                                AudioEngine.nativeSetMasterFxParam(slot, pid, v)
-                            }
-                        })
-                    }
-                    val body = LinearLayout(this).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        setPadding(0, 6, 0, 0)
-                    }
-                    body.addView(vis, LinearLayout.LayoutParams(0, 140, 0.38f).apply { marginEnd = 8 })
-                    body.addView(knobRow, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.62f))
-                    card.addView(body)
-                }
-                fxPanel.addView(card, LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = 8 })
+                addFxCardToPanel(
+                    slot = slot,
+                    slotLabel = "Master ${slot + 1}: ",
+                    accentHex = "#F59E0B",
+                    fxSlots = masterFxSlots,
+                    fxEnabled = masterFxEnabled,
+                    fxParams = masterFxParams,
+                    onSlotChanged = { sIdx, fx, en -> AudioEngine.nativeSetMasterFxSlot(sIdx, fx.id, en) },
+                    onParamChanged = { sIdx, pIdx, v -> AudioEngine.nativeSetMasterFxParam(sIdx, pIdx, v) }
+                )
             }
             return
         }
 
         val t = tracks.getOrNull(selectedTrackIdx) ?: return
-
         fxPanel.addView(TextView(this).apply {
             text = "TRACK FX RACK (8 SLOTS) — ${t.name}"
             setTextColor(Color.parseColor("#38BDF8"))
             textSize = 14f
             setPadding(0, 0, 0, 8)
         })
-
         for (slot in 0 until 8) {
-            val currentFx = t.fxSlots[slot]
-            val card = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(10, 8, 10, 10)
-                background = pillDrawable("#171E2B", if (currentFx != DawFx.NONE) "#38BDF8" else "#283244", 12f)
-            }
+            addFxCardToPanel(
+                slot = slot,
+                slotLabel = "Slot ${slot + 1}: ",
+                accentHex = "#38BDF8",
+                fxSlots = t.fxSlots,
+                fxEnabled = t.fxEnabled,
+                fxParams = t.fxParams,
+                onSlotChanged = { sIdx, fx, en -> AudioEngine.nativeSetFxSlot(t.index, sIdx, fx.id, en) },
+                onParamChanged = { sIdx, pIdx, v -> AudioEngine.nativeSetFxParam(t.index, sIdx, pIdx, v) }
+            )
+        }
+    }
 
-            val topRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            topRow.addView(TextView(this).apply {
-                text = "Slot ${slot + 1}: "
-                setTextColor(Color.parseColor("#F59E0B"))
-                textSize = 12f
-                setPadding(0, 10, 8, 0)
-            })
-
-            val spinner = Spinner(this).apply {
-                adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, fxList.map { it.displayName })
-                setSelection(currentFx.ordinal)
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                    override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
-                        val chosen = fxList[pos]
-                        if (t.fxSlots[slot] != chosen) {
-                            pushUndoSnapshot()
-                            t.fxSlots[slot] = chosen
-                            AudioEngine.nativeSetFxSlot(t.index, slot, chosen.id, chosen != DawFx.NONE)
-                            rebuildTrackList()
-                            rebuildFxPanel()
-                        }
-                    }
-                    override fun onNothingSelected(p: AdapterView<*>?) {}
-                }
-            }
-            topRow.addView(spinner)
-
-            if (currentFx != DawFx.NONE) {
-                topRow.addView(Button(this).apply {
-                    text = if (t.fxEnabled[slot]) "ON" else "OFF"
-                    textSize = 10f
-                    setTextColor(Color.WHITE)
-                    background = pillDrawable(if (t.fxEnabled[slot]) "#6D28D9" else "#475569", if (t.fxEnabled[slot]) "#A78BFA" else "#334155", 8f)
-                    setOnClickListener {
+    private fun addFxCardToPanel(
+        slot: Int,
+        slotLabel: String,
+        accentHex: String,
+        fxSlots: Array<DawFx>,
+        fxEnabled: BooleanArray,
+        fxParams: Array<FloatArray>,
+        onSlotChanged: (Int, DawFx, Boolean) -> Unit,
+        onParamChanged: (Int, Int, Float) -> Unit
+    ) {
+        val fxList = DawFx.values()
+        val currentFx = fxSlots[slot]
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(10, 8, 10, 10)
+            background = pillDrawable("#171E2B", if (currentFx != DawFx.NONE) accentHex else "#283244", 12f)
+        }
+        val topRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        topRow.addView(TextView(this).apply {
+            text = slotLabel
+            setTextColor(Color.parseColor("#F59E0B"))
+            textSize = 12f
+            setPadding(0, 10, 8, 0)
+        })
+        topRow.addView(Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, fxList.map { it.displayName })
+            setSelection(currentFx.ordinal)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                    val chosen = fxList[pos]
+                    if (fxSlots[slot] != chosen) {
                         pushUndoSnapshot()
-                        t.fxEnabled[slot] = !t.fxEnabled[slot]
-                        AudioEngine.nativeSetFxSlot(t.index, slot, currentFx.id, t.fxEnabled[slot])
+                        fxSlots[slot] = chosen
+                        onSlotChanged(slot, chosen, chosen != DawFx.NONE)
+                        for (pIdx in 0 until 8) onParamChanged(slot, pIdx, fxParams[slot][pIdx])
+                        rebuildTrackList()
                         rebuildFxPanel()
                     }
-                }, LinearLayout.LayoutParams(86, 60))
+                }
+                override fun onNothingSelected(p: AdapterView<*>?) {}
             }
-            card.addView(topRow)
-
-            if (currentFx != DawFx.NONE) {
-                val vis = FxVisualView(this).apply {
-                    fxType = currentFx
-                    params = t.fxParams[slot]
+        })
+        if (currentFx != DawFx.NONE) {
+            topRow.addView(Button(this).apply {
+                text = if (fxEnabled[slot]) "ON" else "OFF"
+                textSize = 10f
+                setTextColor(Color.WHITE)
+                background = pillDrawable(if (fxEnabled[slot]) "#6D28D9" else "#475569", if (fxEnabled[slot]) "#A78BFA" else "#334155", 8f)
+                setOnClickListener {
+                    pushUndoSnapshot()
+                    fxEnabled[slot] = !fxEnabled[slot]
+                    onSlotChanged(slot, currentFx, fxEnabled[slot])
+                    rebuildFxPanel()
                 }
-                val knobRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                currentFx.paramNames.forEachIndexed { pid, pName ->
-                    knobRow.addView(RotaryKnobView(this).apply {
-                        label = pName.substringBefore(' ')
-                        value = t.fxParams[slot][pid]
-                        onDragStart = { pushUndoSnapshot() }
-                        onValueChanged = { v ->
-                            t.fxParams[slot][pid] = v
-                            vis.invalidate()
-                            AudioEngine.nativeSetFxParam(t.index, slot, pid, v)
-                        }
-                    })
-                }
-                val body = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    setPadding(0, 6, 0, 0)
-                }
-                body.addView(vis, LinearLayout.LayoutParams(0, 140, 0.38f).apply { marginEnd = 8 })
-                body.addView(knobRow, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.62f))
-                card.addView(body)
-            }
-
-            fxPanel.addView(card, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = 8 })
+            }, LinearLayout.LayoutParams(86, 60))
         }
+        card.addView(topRow)
+
+        if (currentFx != DawFx.NONE) {
+            val vis = FxVisualView(this).apply {
+                fxType = currentFx
+                params = fxParams[slot]
+            }
+            val synced = currentFx.supportsSync && fxParams[slot][6] >= 0.75f
+            val controlsCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            if (currentFx.supportsSync) {
+                val syncRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                syncRow.addView(Button(this).apply {
+                    text = if (synced) "Sync: ON" else "Sync: OFF"
+                    textSize = 10f
+                    setTextColor(Color.WHITE)
+                    background = pillDrawable(if (synced) "#0284C7" else "#1E2334", if (synced) "#38BDF8" else "#475569", 8f)
+                    setOnClickListener {
+                        pushUndoSnapshot()
+                        val next = if (synced) 0f else 1f
+                        fxParams[slot][6] = next
+                        onParamChanged(slot, 6, next)
+                        onParamChanged(slot, 7, fxParams[slot][7])
+                        rebuildFxPanel()
+                    }
+                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, 56).apply { marginEnd = 8 })
+                if (synced) {
+                    val curIdx = (fxParams[slot][7] * 7f).roundToInt().coerceIn(0, 7)
+                    val rateSpin = Spinner(this).apply {
+                        adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, SynthPresets.syncRateNames)
+                        setSelection(curIdx)
+                        onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                            override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                                val target = pos / 7f
+                                val oldIdx = (fxParams[slot][7] * 7f).roundToInt().coerceIn(0, 7)
+                                if (oldIdx != pos) {
+                                    pushUndoSnapshot()
+                                    fxParams[slot][7] = target
+                                    vis.invalidate()
+                                    onParamChanged(slot, 7, target)
+                                }
+                            }
+                            override fun onNothingSelected(p: AdapterView<*>?) {}
+                        }
+                    }
+                    syncRow.addView(TextView(this).apply {
+                        text = "Rate: "
+                        textSize = 11f
+                        setTextColor(Color.parseColor("#CBD5E1"))
+                        setPadding(0, 12, 4, 0)
+                    })
+                    syncRow.addView(rateSpin)
+                }
+                controlsCol.addView(syncRow)
+            }
+            val knobRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            currentFx.paramNames.forEachIndexed { pid, pName ->
+                if (synced && pid == 0) return@forEachIndexed
+                knobRow.addView(RotaryKnobView(this).apply {
+                    label = pName.substringBefore(' ')
+                    value = fxParams[slot][pid]
+                    onDragStart = { pushUndoSnapshot() }
+                    onValueChanged = { v ->
+                        fxParams[slot][pid] = v
+                        vis.invalidate()
+                        onParamChanged(slot, pid, v)
+                    }
+                })
+            }
+            controlsCol.addView(knobRow)
+            val body = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, 6, 0, 0)
+            }
+            body.addView(vis, LinearLayout.LayoutParams(0, 140, 0.38f).apply { marginEnd = 8 })
+            body.addView(controlsCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.62f))
+            card.addView(body)
+        }
+        fxPanel.addView(card, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = 8 })
     }
 
     private fun pillDrawable(fillHex: String, strokeHex: String, radius: Float): GradientDrawable {

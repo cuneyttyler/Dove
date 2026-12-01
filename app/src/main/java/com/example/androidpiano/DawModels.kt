@@ -39,15 +39,25 @@ object InstrumentCatalog {
     )
 }
 
-enum class DawFx(val id: Int, val displayName: String, val shortTag: String, val paramNames: List<String>) {
+enum class DawFx(val id: Int, val displayName: String, val shortTag: String, val paramNames: List<String>, val supportsSync: Boolean = false) {
     NONE(0, "Empty Slot", "---", emptyList()),
     VERB(1, "Dove Verb", "VRB", listOf("Room Size", "Damping", "Pre-Delay", "Mix")),
-    ECHO(2, "Dove Echo", "ECH", listOf("Time", "Feedback", "High Cut", "Ping-Pong", "Mix")),
+    ECHO(2, "Dove Echo", "ECH", listOf("Time", "Feedback", "High Cut", "Ping-Pong", "Mix"), true),
     COMP(3, "Dove Comp", "CMP", listOf("Threshold", "Ratio", "Attack", "Release", "Makeup")),
     EQ(4, "Dove EQ", "EQ", listOf("Low (100Hz)", "Low-Mid (500Hz)", "High-Mid (2.5k)", "High (8k)")),
-    CHORUS(5, "Dove Chorus", "CHR", listOf("Rate", "Depth", "Mix")),
-    FLANGER(6, "Dove Flanger", "FLG", listOf("Rate", "Depth", "Feedback", "Mix")),
-    DRIVE(7, "Dove Drive", "DRV", listOf("Drive", "Tone", "Mix"))
+    CHORUS(5, "Dove Chorus", "CHR", listOf("Rate", "Depth", "Mix"), true),
+    FLANGER(6, "Dove Flanger", "FLG", listOf("Rate", "Depth", "Feedback", "Mix"), true),
+    DRIVE(7, "Dove Drive", "DRV", listOf("Drive", "Tone", "Mix"));
+
+    companion object {
+        fun defaultParamArray(): FloatArray = FloatArray(8) { idx ->
+            when (idx) {
+                6 -> 0f
+                7 -> 4f / 7f
+                else -> 0.45f
+            }
+        }
+    }
 }
 
 data class SynthState(
@@ -78,19 +88,25 @@ data class SynthState(
     var lfo1Enabled: Boolean = true,
     var lfo1Wave: Int = 0,
     var lfo1Rate: Float = 0.2f,
+    var lfo1Amount: Float = 1.0f,
+    var lfo1Sync: Boolean = false,
+    var lfo1SyncRateIdx: Int = 4,
     var lfo2Enabled: Boolean = true,
     var lfo2Wave: Int = 1,
     var lfo2Rate: Float = 0.1f,
+    var lfo2Amount: Float = 1.0f,
+    var lfo2Sync: Boolean = false,
+    var lfo2SyncRateIdx: Int = 3,
     var modSources: IntArray = intArrayOf(3, 1, 2, 4, 0, 0, 0, 0),
     var modTargets: IntArray = intArrayOf(0, 0, 2, 0, 6, 7, 8, 10),
     var modAmounts: FloatArray = floatArrayOf(0.68f, 0.5f, 0.5f, 0.62f, 0.5f, 0.5f, 0.5f, 0.5f),
     var arpEnabled: Boolean = false,
     var arpMode: Int = 0,
-    var arpRateIdx: Int = 2,
+    var arpRateIdx: Int = 6,
     var arpOctaves: Int = 2,
     var arpGate: Float = 0.65f,
     val synthFxSlots: Array<DawFx> = Array(3) { DawFx.NONE },
-    val synthFxParams: Array<FloatArray> = Array(3) { FloatArray(8) { 0.45f } }
+    val synthFxParams: Array<FloatArray> = Array(3) { DawFx.defaultParamArray() }
 )
 
 object AutomationParams {
@@ -142,5 +158,5 @@ data class DawTrackState(
     var activeAutoParam: Int = 0,
     val fxSlots: Array<DawFx> = Array(8) { DawFx.NONE },
     val fxEnabled: BooleanArray = BooleanArray(8) { true },
-    val fxParams: Array<FloatArray> = Array(8) { FloatArray(8) { 0.45f } }
+    val fxParams: Array<FloatArray> = Array(8) { DawFx.defaultParamArray() }
 )

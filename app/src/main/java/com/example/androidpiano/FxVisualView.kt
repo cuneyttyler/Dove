@@ -55,7 +55,8 @@ class FxVisualView @JvmOverloads constructor(
             }
             DawFx.ECHO -> { // Stereo echo taps
                 val taps = 6
-                val spacing = (0.12f + params[0] * 0.14f) * w
+                val timeNorm = if (params[6] >= 0.75f) (1f - params[7]) else params[0]
+                val spacing = (0.12f + timeNorm * 0.14f) * w
                 val fb = 0.35f + params[1] * 0.6f
                 var amp = 0.85f
                 for (i in 0 until taps) {
@@ -95,7 +96,8 @@ class FxVisualView @JvmOverloads constructor(
                 canvas.drawPath(path, linePaint)
             }
             DawFx.CHORUS, DawFx.FLANGER -> {
-                val cycles = 1.5f + params[0] * 4f
+                val rateNorm = if (params[6] >= 0.75f) params[7] else params[0]
+                val cycles = 1.5f + rateNorm * 4f
                 path.reset()
                 for (i in 0..80) {
                     val xN = i / 80f

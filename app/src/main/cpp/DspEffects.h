@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <vector>
 
@@ -23,7 +24,8 @@ enum class FxType : int {
 struct FxSlot {
     FxType type = FxType::None;
     bool enabled = true;
-    std::array<float, 8> params{0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f};
+    std::array<float, 8> params{0.45f, 0.45f, 0.45f, 0.45f, 0.45f, 0.45f, 0.0f, 4.0f / 7.0f};
+    int cachedSampleRate = 48000;
 
     // Delay / Reverb buffers
     std::vector<float> bufL;
@@ -46,10 +48,13 @@ struct FxSlot {
     double lfoPhase = 0.0;
 
     void init(int sampleRate) {
-        size_t maxDelay = static_cast<size_t>(sampleRate * 2); // 2 seconds max
-        if (bufL.size() != maxDelay) {
-            bufL.assign(maxDelay, 0.0f);
-            bufR.assign(maxDelay, 0.0f);
+        if (sampleRate > 0) cachedSampleRate = sampleRate;
+        if (type != FxType::None && cachedSampleRate > 0) {
+            size_t maxDelay = static_cast<size_t>(cachedSampleRate * 8); // 8 seconds max for BPM-synced echoes
+            if (bufL.size() != maxDelay) {
+                bufL.assign(maxDelay, 0.0f);
+                bufR.assign(maxDelay, 0.0f);
+            }
         }
         writePos = 0;
         envDb = -60.0f;
@@ -61,16 +66,37 @@ struct FxSlot {
         for (auto& b : eqStateR) b.fill(0.0f);
     }
 
-    void process(float* left, float* right, int numFrames, int sampleRate) {
+    void configure(FxType newType, bool newEnabled, int sr) {
+        if (sr > 0) cachedSampleRate = sr;
+        if (newType != FxType::None && bufL.empty() && cachedSampleRate > 0) {
+            enabled = false;
+            std::atomic_thread_fence(std::memory_order_release);
+            size_t maxDelay = static_cast<size_t>(cachedSampleRate * 8);
+            bufL.assign(maxDelay, 0.0f);
+            bufR.assign(maxDelay, 0.0f);
+            writePos = 0;
+        }
+        type = newType;
+        std::atomic_thread_fence(std::memory_order_release);
+        enabled = newEnabled;
+    }
+
+    static float syncBeatsFromParam(float p) {
+        static constexpr float beats[8] = {16.0f, 8.0f, 4.0f, 2.0f, 1.0f, 0.5f, 0.25f, 0.125f};
+        int idx = std::clamp(static_cast<int>(std::lround(p * 7.0f)), 0, 7);
+        return beats[idx];
+    }
+
+    void process(float* left, float* right, int numFrames, int sampleRate, float bpm = 120.0f) {
         if (!enabled || type == FxType::None || bufL.empty()) return;
 
         switch (type) {
             case FxType::Verb:    processVerb(left, right, numFrames, sampleRate); break;
-            case FxType::Echo:    processEcho(left, right, numFrames, sampleRate); break;
+            case FxType::Echo:    processEcho(left, right, numFrames, sampleRate, bpm); break;
             case FxType::Comp:    processComp(left, right, numFrames, sampleRate); break;
             case FxType::EQ:      processEQ(left, right, numFrames, sampleRate); break;
-            case FxType::Chorus:  processChorus(left, right, numFrames, sampleRate); break;
-            case FxType::Flanger: processFlanger(left, right, numFrames, sampleRate); break;
+            case FxType::Chorus:  processChorus(left, right, numFrames, sampleRate, bpm); break;
+            case FxType::Flanger: processFlanger(left, right, numFrames, sampleRate, bpm); break;
             case FxType::Drive:   processDrive(left, right, numFrames, sampleRate); break;
             default: break;
         }
@@ -113,9 +139,12 @@ private:
         }
     }
 
-    void processEcho(float* left, float* right, int numFrames, int sr) {
-        // params: 0=time(0.05..1.0s), 1=feedback, 2=highCut, 3=pingPong(>0.5), 4=mix
-        float delaySec = 0.05f + params[0] * 0.95f;
+    void processEcho(float* left, float* right, int numFrames, int sr, float bpm) {
+        // params: 0=time(0.05..1.0s), 1=feedback, 2=highCut, 3=pingPong(>0.5), 4=mix, 6=sync(>=0.75), 7=syncRateIdx/7
+        bool sync = params[6] >= 0.75f;
+        float delaySec = sync
+            ? (syncBeatsFromParam(params[7]) * (60.0f / std::max(40.0f, bpm)))
+            : (0.05f + params[0] * 0.95f);
         size_t delaySamples = std::clamp(static_cast<size_t>(delaySec * sr), size_t(1), bufL.size() - 1);
         float fb = params[1] * 0.85f;
         float lp = 0.2f + params[2] * 0.75f;
@@ -212,9 +241,12 @@ private:
         }
     }
 
-    void processChorus(float* left, float* right, int numFrames, int sr) {
-        // params: 0=rate(0.1..5Hz), 1=depth, 2=mix
-        float rate = 0.1f + params[0] * 4.9f;
+    void processChorus(float* left, float* right, int numFrames, int sr, float bpm) {
+        // params: 0=rate(0.1..5Hz), 1=depth, 2=mix, 6=sync(>=0.75), 7=syncRateIdx/7
+        bool sync = params[6] >= 0.75f;
+        float rate = sync
+            ? ((std::max(40.0f, bpm) / 60.0f) / syncBeatsFromParam(params[7]))
+            : (0.1f + params[0] * 4.9f);
         float depth = params[1] * 0.012f * sr;
         float baseDelay = 0.015f * sr;
         float mix = params[2];
@@ -242,9 +274,12 @@ private:
         }
     }
 
-    void processFlanger(float* left, float* right, int numFrames, int sr) {
-        // params: 0=rate, 1=depth, 2=feedback, 3=mix
-        float rate = 0.05f + params[0] * 2.5f;
+    void processFlanger(float* left, float* right, int numFrames, int sr, float bpm) {
+        // params: 0=rate, 1=depth, 2=feedback, 3=mix, 6=sync(>=0.75), 7=syncRateIdx/7
+        bool sync = params[6] >= 0.75f;
+        float rate = sync
+            ? ((std::max(40.0f, bpm) / 60.0f) / syncBeatsFromParam(params[7]))
+            : (0.05f + params[0] * 2.5f);
         float depth = params[1] * 0.004f * sr;
         float baseDelay = 0.001f * sr;
         float fb = params[2] * 0.7f;
