@@ -1,9 +1,20 @@
 package com.example.androidpiano
 
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
 data class SynthPreset(
     val name: String,
     val category: String,
     val configure: (SynthState) -> Unit
+)
+
+data class UserSynthPreset(
+    val name: String,
+    val category: String,
+    val state: SynthState
 )
 
 object SynthPresets {
@@ -24,7 +35,8 @@ object SynthPresets {
     val arpModes = listOf("Up", "Down", "Up-Down", "Random", "Chord")
     val syncRateNames = listOf("4", "2", "1", "1/2", "1/4", "1/8", "1/16", "1/32")
     val arpRates = syncRateNames
-    val categories = listOf("Pad", "Lead", "Sequence", "Arpeggiator", "Bass", "Keys")
+    val categories = listOf("Pad", "Lead", "Sequence", "Arpeggiator", "Bass", "Keys", "User")
+    val saveCategories = listOf("User", "Pad", "Lead", "Sequence", "Arpeggiator", "Bass", "Keys")
 
     val all = listOf(
         // PAD
@@ -155,6 +167,94 @@ object SynthPresets {
         preset.configure(track.synth)
         track.synth.presetName = preset.name
         syncSynthToEngine(track)
+    }
+
+    fun copySynthState(src: SynthState, dst: SynthState) {
+        dst.presetName = src.presetName
+        dst.osc1Enabled = src.osc1Enabled; dst.osc1Wave = src.osc1Wave; dst.osc1Level = src.osc1Level; dst.osc1Coarse = src.osc1Coarse; dst.osc1Detune = src.osc1Detune; dst.osc1Noise = src.osc1Noise
+        dst.osc2Enabled = src.osc2Enabled; dst.osc2Wave = src.osc2Wave; dst.osc2Level = src.osc2Level; dst.osc2Coarse = src.osc2Coarse; dst.osc2Detune = src.osc2Detune; dst.osc2Noise = src.osc2Noise
+        dst.subEnabled = src.subEnabled; dst.subLevel = src.subLevel; dst.noiseEnabled = src.noiseEnabled; dst.noiseLevel = src.noiseLevel; dst.fmAmount = src.fmAmount
+        dst.filterModel = src.filterModel; dst.cutoff = src.cutoff; dst.resonance = src.resonance; dst.filterDrive = src.filterDrive
+        dst.volAttack = src.volAttack; dst.volDecay = src.volDecay; dst.volSustain = src.volSustain; dst.volRelease = src.volRelease
+        dst.modAttack = src.modAttack; dst.modDecay = src.modDecay; dst.modSustain = src.modSustain; dst.modRelease = src.modRelease
+        dst.lfo1Enabled = src.lfo1Enabled; dst.lfo1Wave = src.lfo1Wave; dst.lfo1Rate = src.lfo1Rate
+        dst.lfo1Amount = src.lfo1Amount; dst.lfo1Sync = src.lfo1Sync; dst.lfo1SyncRateIdx = src.lfo1SyncRateIdx
+        dst.lfo2Enabled = src.lfo2Enabled; dst.lfo2Wave = src.lfo2Wave; dst.lfo2Rate = src.lfo2Rate
+        dst.lfo2Amount = src.lfo2Amount; dst.lfo2Sync = src.lfo2Sync; dst.lfo2SyncRateIdx = src.lfo2SyncRateIdx
+        dst.arpEnabled = src.arpEnabled; dst.arpMode = src.arpMode; dst.arpRateIdx = src.arpRateIdx; dst.arpOctaves = src.arpOctaves; dst.arpGate = src.arpGate
+        for (k in 0 until 8) {
+            dst.modSources[k] = src.modSources[k]
+            dst.modTargets[k] = src.modTargets[k]
+            dst.modAmounts[k] = src.modAmounts[k]
+        }
+        for (sl in 0 until 3) {
+            dst.synthFxSlots[sl] = src.synthFxSlots[sl]
+            dst.synthFxEnabled[sl] = src.synthFxEnabled[sl]
+            for (p in 0 until 8) dst.synthFxParams[sl][p] = src.synthFxParams[sl][p]
+        }
+    }
+
+    fun applyUserPreset(track: DawTrackState, preset: UserSynthPreset) {
+        copySynthState(preset.state, track.synth)
+        track.synth.presetName = preset.name
+        syncSynthToEngine(track)
+    }
+
+    private fun userPresetsFile(context: Context): File =
+        File(context.getExternalFilesDir(null) ?: context.filesDir, "user_synth_presets.json")
+
+    fun loadUserPresets(context: Context): List<UserSynthPreset> {
+        val f = userPresetsFile(context)
+        if (!f.exists()) return emptyList()
+        return try {
+            val arr = JSONArray(f.readText())
+            val out = mutableListOf<UserSynthPreset>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                val name = obj.optString("name", "").trim()
+                val cat = obj.optString("category", "User").ifBlank { "User" }
+                val stJson = obj.optJSONObject("state") ?: continue
+                if (name.isNotEmpty()) {
+                    val st = ProjectManager.parseSynthStateJson(stJson, fallbackPresetName = name)
+                    st.presetName = name
+                    out.add(UserSynthPreset(name, cat, st))
+                }
+            }
+            out
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun writeUserPresets(context: Context, list: List<UserSynthPreset>) {
+        val arr = JSONArray()
+        for (p in list) {
+            val obj = JSONObject()
+            obj.put("name", p.name)
+            obj.put("category", p.category)
+            obj.put("state", ProjectManager.serializeSynthStateJson(p.state))
+            arr.put(obj)
+        }
+        userPresetsFile(context).writeText(arr.toString(2))
+    }
+
+    fun saveUserPreset(context: Context, name: String, category: String, sourceState: SynthState): UserSynthPreset {
+        val cleanName = name.trim().ifBlank { "User Preset" }
+        val cleanCat = if (category in categories) category else "User"
+        val copy = SynthState(presetName = cleanName)
+        copySynthState(sourceState, copy)
+        copy.presetName = cleanName
+        val saved = UserSynthPreset(cleanName, cleanCat, copy)
+        val list = loadUserPresets(context).toMutableList()
+        val idx = list.indexOfFirst { it.name.equals(cleanName, ignoreCase = true) }
+        if (idx >= 0) list[idx] = saved else list.add(0, saved)
+        writeUserPresets(context, list)
+        return saved
+    }
+
+    fun deleteUserPreset(context: Context, name: String) {
+        val list = loadUserPresets(context).filterNot { it.name.equals(name, ignoreCase = true) }
+        writeUserPresets(context, list)
     }
 
     fun syncSynthToEngine(track: DawTrackState) {

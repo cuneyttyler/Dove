@@ -1,21 +1,25 @@
 package com.example.androidpiano
 
+import android.app.AlertDialog
 import android.content.ClipData
 import android.content.Context
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.view.DragEvent
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.EditText
 import android.widget.GridLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.Spinner
 import android.widget.TextView
+import android.widget.Toast
 import kotlin.math.roundToInt
 
 object SynthVstBuilder {
@@ -44,7 +48,8 @@ object SynthVstBuilder {
         // Synth VST Header Banner
         val header = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(16, 12, 16, 12)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(16, 10, 16, 10)
             background = cardDrawable("#181C2A", "#8B5CF6", 14f)
         }
         header.addView(TextView(context).apply {
@@ -59,7 +64,19 @@ object SynthVstBuilder {
             textSize = 13f
             setPadding(12, 4, 12, 4)
             background = cardDrawable("#0D131F", "#38BDF8", 10f)
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            marginEnd = 8
         })
+        header.addView(Button(context).apply {
+            text = "+ Save Preset"
+            textSize = 11f
+            setTextColor(Color.WHITE)
+            setPadding(14, 0, 14, 0)
+            background = cardDrawable("#0E7490", "#38BDF8", 10f)
+            setOnClickListener {
+                showSavePresetDialog(context, parent, track, onPresetApplied)
+            }
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, 56))
         parent.addView(header)
 
         // Sub-tab bar with vector icons
@@ -106,15 +123,94 @@ object SynthVstBuilder {
     private var cachedDefaultPresetName: String? = null
     private var cachedDefaultSynth: SynthState = SynthState()
 
-    private fun defaultSynthFor(track: DawTrackState): SynthState {
+    private fun defaultSynthFor(track: DawTrackState, context: Context? = null): SynthState {
         val name = track.synth.presetName
         if (cachedDefaultPresetName != name) {
             cachedDefaultPresetName = name
             val d = SynthState(presetName = name)
-            SynthPresets.all.firstOrNull { it.name == name }?.configure?.invoke(d)
+            val builtIn = SynthPresets.all.firstOrNull { it.name == name }
+            if (builtIn != null) {
+                builtIn.configure(d)
+            } else if (context != null) {
+                SynthPresets.loadUserPresets(context).firstOrNull { it.name == name }?.let { up ->
+                    SynthPresets.copySynthState(up.state, d)
+                }
+            }
             cachedDefaultSynth = d
         }
         return cachedDefaultSynth
+    }
+
+    private fun showSavePresetDialog(
+        context: Context,
+        parent: LinearLayout,
+        track: DawTrackState,
+        onPresetApplied: () -> Unit,
+        initialName: String? = null,
+        initialCategory: String? = null
+    ) {
+        val s = track.synth
+        val existingUser = SynthPresets.loadUserPresets(context)
+        val matchedUser = existingUser.firstOrNull { it.name.equals(s.presetName, ignoreCase = true) }
+        val suggestedName = initialName ?: matchedUser?.name ?: "${s.presetName} Custom"
+        val defaultCat = initialCategory ?: matchedUser?.category ?: "User"
+
+        val box = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(40, 24, 40, 16)
+        }
+        box.addView(TextView(context).apply {
+            text = "Preset Name"
+            setTextColor(Color.parseColor("#CBD5E1"))
+            textSize = 12f
+        })
+        val nameInput = EditText(context).apply {
+            setText(suggestedName)
+            selectAll()
+            hint = "Enter preset name"
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#64748B"))
+        }
+        box.addView(nameInput)
+
+        box.addView(TextView(context).apply {
+            text = "Category"
+            setTextColor(Color.parseColor("#CBD5E1"))
+            textSize = 12f
+            setPadding(0, 14, 0, 4)
+        })
+        val catSpin = Spinner(context).apply {
+            adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, SynthPresets.saveCategories)
+            setSelection(SynthPresets.saveCategories.indexOf(defaultCat).coerceAtLeast(0))
+        }
+        box.addView(catSpin)
+
+        val dlg = AlertDialog.Builder(context)
+            .setTitle("Save Synth Preset")
+            .setView(box)
+            .setPositiveButton("Save") { _, _ ->
+                val rawName = nameInput.text.toString().trim()
+                val chosenCat = SynthPresets.saveCategories.getOrElse(catSpin.selectedItemPosition) { "User" }
+                if (rawName.isBlank()) {
+                    Toast.makeText(context, "Please enter a preset name", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                beforeEditCb?.invoke()
+                val saved = SynthPresets.saveUserPreset(context, rawName, chosenCat, s)
+                track.synth.presetName = saved.name
+                cachedDefaultPresetName = null
+                selectedCategory = saved.category
+                onPresetApplied()
+                afterEditCb?.invoke()
+                build(context, parent, track, openAutomationCb, beforeEditCb, afterEditCb, onPresetApplied)
+                Toast.makeText(context, "Saved preset: ${saved.name}", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Cancel", null)
+            .create()
+        dlg.show()
+        dlg.window?.setBackgroundDrawable(cardDrawable("#131822", "#334155", 16f))
+        dlg.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(Color.parseColor("#38BDF8"))
+        dlg.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(Color.parseColor("#94A3B8"))
     }
 
     private fun buildPresetsAndOsc(
@@ -124,7 +220,7 @@ object SynthVstBuilder {
         onPresetApplied: () -> Unit
     ) {
         val s = track.synth
-        val def = defaultSynthFor(track)
+        val def = defaultSynthFor(track, context)
 
         // Preset Browser Card
         val presetBox = LinearLayout(context).apply {
@@ -132,14 +228,26 @@ object SynthVstBuilder {
             setPadding(12, 10, 12, 10)
             background = cardDrawable("#141824", "#2B3248", 14f)
         }
-        presetBox.addView(sectionTitle(context, "PRESET BANK"))
+        val titleRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        titleRow.addView(sectionTitle(context, "PRESET BANK"), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        titleRow.addView(TextView(context).apply {
+            text = "Hold/right-click user preset to edit"
+            setTextColor(Color.parseColor("#64748B"))
+            textSize = 10f
+        })
+        presetBox.addView(titleRow)
 
+        val userPresets = SynthPresets.loadUserPresets(context)
         val catScroll = HorizontalScrollView(context)
         val catRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
         for (cat in SynthPresets.categories) {
             val isCat = selectedCategory == cat
+            val catCount = if (cat == "User") userPresets.count { it.category == "User" } else 0
             catRow.addView(Button(context).apply {
-                text = cat
+                text = if (cat == "User" && catCount > 0) "User ($catCount)" else cat
                 textSize = 11f
                 setTextColor(if (isCat) Color.BLACK else Color.WHITE)
                 background = cardDrawable(
@@ -160,7 +268,9 @@ object SynthVstBuilder {
             columnCount = 3
             setPadding(0, 8, 0, 2)
         }
-        for (p in SynthPresets.all.filter { it.category == selectedCategory }) {
+        val builtInInCat = SynthPresets.all.filter { it.category == selectedCategory }
+        val userInCat = userPresets.filter { it.category == selectedCategory }
+        for (p in builtInInCat) {
             val isCur = s.presetName == p.name
             val b = Button(context).apply {
                 text = p.name
@@ -174,6 +284,7 @@ object SynthVstBuilder {
                 setOnClickListener {
                     beforeEditCb?.invoke()
                     SynthPresets.applyPreset(track, p)
+                    cachedDefaultPresetName = null
                     onPresetApplied()
                     afterEditCb?.invoke()
                     build(context, parent, track, openAutomationCb, beforeEditCb, afterEditCb, onPresetApplied)
@@ -185,7 +296,89 @@ object SynthVstBuilder {
                 setMargins(4, 4, 4, 4)
             })
         }
+        for (up in userInCat) {
+            val isCur = s.presetName == up.name
+            fun showUserPresetMenu(anchor: View) {
+                val popup = PopupMenu(context, anchor)
+                popup.menu.add(0, 1, 1, "Load Preset")
+                popup.menu.add(0, 2, 2, "Overwrite with Current Sound")
+                popup.menu.add(0, 3, 3, "Save Copy As...")
+                popup.menu.add(0, 4, 4, "Delete Preset")
+                popup.setOnMenuItemClickListener { item ->
+                    when (item.itemId) {
+                        1 -> {
+                            beforeEditCb?.invoke()
+                            SynthPresets.applyUserPreset(track, up)
+                            cachedDefaultPresetName = null
+                            onPresetApplied()
+                            afterEditCb?.invoke()
+                            build(context, parent, track, openAutomationCb, beforeEditCb, afterEditCb, onPresetApplied)
+                        }
+                        2 -> {
+                            beforeEditCb?.invoke()
+                            SynthPresets.saveUserPreset(context, up.name, up.category, s)
+                            track.synth.presetName = up.name
+                            cachedDefaultPresetName = null
+                            onPresetApplied()
+                            afterEditCb?.invoke()
+                            build(context, parent, track, openAutomationCb, beforeEditCb, afterEditCb, onPresetApplied)
+                            Toast.makeText(context, "Updated preset: ${up.name}", Toast.LENGTH_SHORT).show()
+                        }
+                        3 -> showSavePresetDialog(context, parent, track, onPresetApplied, "${up.name} Copy", up.category)
+                        4 -> {
+                            SynthPresets.deleteUserPreset(context, up.name)
+                            if (cachedDefaultPresetName == up.name) cachedDefaultPresetName = null
+                            build(context, parent, track, openAutomationCb, beforeEditCb, afterEditCb, onPresetApplied)
+                            Toast.makeText(context, "Deleted preset: ${up.name}", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    true
+                }
+                popup.show()
+            }
+            val b = Button(context).apply {
+                text = "★ ${up.name}"
+                textSize = 11f
+                setTextColor(Color.WHITE)
+                background = cardDrawable(
+                    if (isCur) "#5B21B6" else "#12263A",
+                    if (isCur) "#A78BFA" else "#38BDF8",
+                    10f
+                )
+                setOnClickListener {
+                    beforeEditCb?.invoke()
+                    SynthPresets.applyUserPreset(track, up)
+                    cachedDefaultPresetName = null
+                    onPresetApplied()
+                    afterEditCb?.invoke()
+                    build(context, parent, track, openAutomationCb, beforeEditCb, afterEditCb, onPresetApplied)
+                }
+                setOnLongClickListener { v ->
+                    showUserPresetMenu(v)
+                    true
+                }
+                setOnTouchListener { v, ev ->
+                    if (ev.actionMasked == MotionEvent.ACTION_DOWN && (ev.buttonState and MotionEvent.BUTTON_SECONDARY) != 0) {
+                        showUserPresetMenu(v)
+                        true
+                    } else false
+                }
+            }
+            presetGrid.addView(b, GridLayout.LayoutParams().apply {
+                width = 210
+                height = 70
+                setMargins(4, 4, 4, 4)
+            })
+        }
         presetBox.addView(presetGrid)
+        if (builtInInCat.isEmpty() && userInCat.isEmpty()) {
+            presetBox.addView(TextView(context).apply {
+                text = "No saved user presets yet. Tap '+ Save Preset' above to save your current synth patch."
+                setTextColor(Color.parseColor("#94A3B8"))
+                textSize = 11f
+                setPadding(4, 6, 4, 4)
+            })
+        }
         parent.addView(presetBox, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = 10 })
@@ -304,7 +497,7 @@ object SynthVstBuilder {
 
     private fun buildFilterAndEnv(context: Context, parent: LinearLayout, track: DawTrackState) {
         val s = track.synth
-        val def = defaultSynthFor(track)
+        val def = defaultSynthFor(track, context)
 
         val filterCurve = FilterCurveView(context).apply {
             filterModel = s.filterModel
@@ -413,7 +606,7 @@ object SynthVstBuilder {
 
     private fun buildLfoAndMod(context: Context, parent: LinearLayout, track: DawTrackState) {
         val s = track.synth
-        val def = defaultSynthFor(track)
+        val def = defaultSynthFor(track, context)
 
         buildLfoCard(
             context = context,
@@ -503,7 +696,7 @@ object SynthVstBuilder {
 
     private fun buildArpAndFx(context: Context, parent: LinearLayout, track: DawTrackState) {
         val s = track.synth
-        val def = defaultSynthFor(track)
+        val def = defaultSynthFor(track, context)
         parent.addView(sectionTitle(context, "ARPEGGIATOR"))
 
         val arpCard = LinearLayout(context).apply {

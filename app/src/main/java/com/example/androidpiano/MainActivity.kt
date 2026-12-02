@@ -1141,31 +1141,6 @@ class MainActivity : AppCompatActivity() {
         btnRedo.setTextColor(Color.parseColor(if (redoStack.isNotEmpty()) "#38BDF8" else "#64748B"))
     }
 
-    private fun copySynthState(src: SynthState, dst: SynthState) {
-        dst.presetName = src.presetName
-        dst.osc1Enabled = src.osc1Enabled; dst.osc1Wave = src.osc1Wave; dst.osc1Level = src.osc1Level; dst.osc1Coarse = src.osc1Coarse; dst.osc1Detune = src.osc1Detune; dst.osc1Noise = src.osc1Noise
-        dst.osc2Enabled = src.osc2Enabled; dst.osc2Wave = src.osc2Wave; dst.osc2Level = src.osc2Level; dst.osc2Coarse = src.osc2Coarse; dst.osc2Detune = src.osc2Detune; dst.osc2Noise = src.osc2Noise
-        dst.subEnabled = src.subEnabled; dst.subLevel = src.subLevel; dst.noiseEnabled = src.noiseEnabled; dst.noiseLevel = src.noiseLevel; dst.fmAmount = src.fmAmount
-        dst.filterModel = src.filterModel; dst.cutoff = src.cutoff; dst.resonance = src.resonance; dst.filterDrive = src.filterDrive
-        dst.volAttack = src.volAttack; dst.volDecay = src.volDecay; dst.volSustain = src.volSustain; dst.volRelease = src.volRelease
-        dst.modAttack = src.modAttack; dst.modDecay = src.modDecay; dst.modSustain = src.modSustain; dst.modRelease = src.modRelease
-        dst.lfo1Enabled = src.lfo1Enabled; dst.lfo1Wave = src.lfo1Wave; dst.lfo1Rate = src.lfo1Rate
-        dst.lfo1Amount = src.lfo1Amount; dst.lfo1Sync = src.lfo1Sync; dst.lfo1SyncRateIdx = src.lfo1SyncRateIdx
-        dst.lfo2Enabled = src.lfo2Enabled; dst.lfo2Wave = src.lfo2Wave; dst.lfo2Rate = src.lfo2Rate
-        dst.lfo2Amount = src.lfo2Amount; dst.lfo2Sync = src.lfo2Sync; dst.lfo2SyncRateIdx = src.lfo2SyncRateIdx
-        dst.arpEnabled = src.arpEnabled; dst.arpMode = src.arpMode; dst.arpRateIdx = src.arpRateIdx; dst.arpOctaves = src.arpOctaves; dst.arpGate = src.arpGate
-        for (k in 0 until 8) {
-            dst.modSources[k] = src.modSources[k]
-            dst.modTargets[k] = src.modTargets[k]
-            dst.modAmounts[k] = src.modAmounts[k]
-        }
-        for (sl in 0 until 3) {
-            dst.synthFxSlots[sl] = src.synthFxSlots[sl]
-            dst.synthFxEnabled[sl] = src.synthFxEnabled[sl]
-            for (p in 0 until 8) dst.synthFxParams[sl][p] = src.synthFxParams[sl][p]
-        }
-    }
-
     private fun restoreSnapshot(jsonStr: String) {
         val proj = ProjectManager.parseProjectJson(jsonStr) ?: return
         isRestoringState = true
@@ -1275,12 +1250,17 @@ class MainActivity : AppCompatActivity() {
             AudioEngine.nativeSetTrackSustainLoop(t.index, t.catalogItem.sustainLoop)
             if (item.engineType == DawEngineType.POLYSYNTH) {
                 if (spec.synthState != null) {
-                    copySynthState(spec.synthState, t.synth)
+                    SynthPresets.copySynthState(spec.synthState, t.synth)
                     SynthPresets.syncSynthToEngine(t)
                     t.sampleStatus = t.synth.presetName
                 } else if (spec.presetName.isNotBlank()) {
-                    SynthPresets.all.firstOrNull { it.name == spec.presetName }?.let {
-                        SynthPresets.applyPreset(t, it)
+                    val builtIn = SynthPresets.all.firstOrNull { it.name == spec.presetName }
+                    if (builtIn != null) {
+                        SynthPresets.applyPreset(t, builtIn)
+                    } else {
+                        SynthPresets.loadUserPresets(this).firstOrNull { it.name == spec.presetName }?.let {
+                            SynthPresets.applyUserPreset(t, it)
+                        }
                     }
                 }
             }

@@ -130,6 +130,117 @@ object ProjectManager {
         return file
     }
 
+    fun serializeSynthStateJson(s: SynthState): JSONObject {
+        val sj = JSONObject()
+        sj.put("presetName", s.presetName)
+        sj.put("o1En", s.osc1Enabled); sj.put("o1w", s.osc1Wave); sj.put("o1l", s.osc1Level.toDouble()); sj.put("o1c", s.osc1Coarse.toDouble()); sj.put("o1d", s.osc1Detune.toDouble()); sj.put("o1n", s.osc1Noise.toDouble())
+        sj.put("o2En", s.osc2Enabled); sj.put("o2w", s.osc2Wave); sj.put("o2l", s.osc2Level.toDouble()); sj.put("o2c", s.osc2Coarse.toDouble()); sj.put("o2d", s.osc2Detune.toDouble()); sj.put("o2n", s.osc2Noise.toDouble())
+        sj.put("subEn", s.subEnabled); sj.put("sub", s.subLevel.toDouble()); sj.put("noiseEn", s.noiseEnabled); sj.put("noise", s.noiseLevel.toDouble()); sj.put("fm", s.fmAmount.toDouble())
+        sj.put("fmType", s.filterModel); sj.put("cut", s.cutoff.toDouble()); sj.put("res", s.resonance.toDouble()); sj.put("drv", s.filterDrive.toDouble())
+        sj.put("vA", s.volAttack.toDouble()); sj.put("vD", s.volDecay.toDouble()); sj.put("vS", s.volSustain.toDouble()); sj.put("vR", s.volRelease.toDouble())
+        sj.put("mA", s.modAttack.toDouble()); sj.put("mD", s.modDecay.toDouble()); sj.put("mS", s.modSustain.toDouble()); sj.put("mR", s.modRelease.toDouble())
+        sj.put("lfo1On", s.lfo1Enabled); sj.put("lfo1W", s.lfo1Wave); sj.put("lfo1R", s.lfo1Rate.toDouble())
+        sj.put("lfo1A", s.lfo1Amount.toDouble()); sj.put("lfo1Sy", s.lfo1Sync); sj.put("lfo1Sr", s.lfo1SyncRateIdx)
+        sj.put("lfo2On", s.lfo2Enabled); sj.put("lfo2W", s.lfo2Wave); sj.put("lfo2R", s.lfo2Rate.toDouble())
+        sj.put("lfo2A", s.lfo2Amount.toDouble()); sj.put("lfo2Sy", s.lfo2Sync); sj.put("lfo2Sr", s.lfo2SyncRateIdx)
+        sj.put("arpOn", s.arpEnabled); sj.put("arpM", s.arpMode); sj.put("arpR", s.arpRateIdx); sj.put("arpO", s.arpOctaves); sj.put("arpG", s.arpGate.toDouble())
+        val ms = JSONArray(); val mt = JSONArray(); val ma = JSONArray()
+        for (k in 0 until 8) { ms.put(s.modSources[k]); mt.put(s.modTargets[k]); ma.put(s.modAmounts[k].toDouble()) }
+        sj.put("ms", ms); sj.put("mt", mt); sj.put("ma", ma)
+        val sfxArr = JSONArray()
+        for (sl in 0 until 3) {
+            val sf = JSONObject()
+            sf.put("id", s.synthFxSlots[sl].id)
+            sf.put("en", s.synthFxEnabled[sl])
+            val sp = JSONArray()
+            for (pv in s.synthFxParams[sl]) sp.put(pv.toDouble())
+            sf.put("p", sp)
+            sfxArr.put(sf)
+        }
+        sj.put("sfx", sfxArr)
+        return sj
+    }
+
+    fun parseSynthStateJson(
+        sj: JSONObject,
+        fallbackPresetName: String = "Init SuperSaw",
+        schemaVer: Int = 2
+    ): SynthState {
+        val st = SynthState(
+            presetName = sj.optString("presetName", fallbackPresetName),
+            osc1Enabled = sj.optBoolean("o1En", true),
+            osc1Wave = sj.optInt("o1w", 4),
+            osc1Level = sj.optDouble("o1l", 0.85).toFloat(),
+            osc1Coarse = sj.optDouble("o1c", 0.5).toFloat(),
+            osc1Detune = sj.optDouble("o1d", 0.25).toFloat(),
+            osc1Noise = sj.optDouble("o1n", 0.0).toFloat(),
+            osc2Enabled = sj.optBoolean("o2En", true),
+            osc2Wave = sj.optInt("o2w", 2),
+            osc2Level = sj.optDouble("o2l", 0.6).toFloat(),
+            osc2Coarse = sj.optDouble("o2c", 0.5).toFloat(),
+            osc2Detune = sj.optDouble("o2d", 0.35).toFloat(),
+            osc2Noise = sj.optDouble("o2n", 0.0).toFloat(),
+            subEnabled = sj.optBoolean("subEn", true),
+            subLevel = sj.optDouble("sub", 0.25).toFloat(),
+            noiseEnabled = sj.optBoolean("noiseEn", true),
+            noiseLevel = sj.optDouble("noise", 0.03).toFloat(),
+            fmAmount = sj.optDouble("fm", 0.2).toFloat(),
+            filterModel = sj.optInt("fmType", 1),
+            cutoff = sj.optDouble("cut", 0.72).toFloat(),
+            resonance = sj.optDouble("res", 0.28).toFloat(),
+            filterDrive = sj.optDouble("drv", 0.15).toFloat(),
+            volAttack = sj.optDouble("vA", 0.01).toFloat(),
+            volDecay = sj.optDouble("vD", 0.35).toFloat(),
+            volSustain = sj.optDouble("vS", 0.72).toFloat(),
+            volRelease = sj.optDouble("vR", 0.35).toFloat(),
+            modAttack = sj.optDouble("mA", 0.01).toFloat(),
+            modDecay = sj.optDouble("mD", 0.4).toFloat(),
+            modSustain = sj.optDouble("mS", 0.2).toFloat(),
+            modRelease = sj.optDouble("mR", 0.3).toFloat(),
+            lfo1Enabled = sj.optBoolean("lfo1On", true),
+            lfo1Wave = sj.optInt("lfo1W", 0),
+            lfo1Rate = sj.optDouble("lfo1R", 0.2).toFloat(),
+            lfo1Amount = sj.optDouble("lfo1A", 1.0).toFloat(),
+            lfo1Sync = sj.optBoolean("lfo1Sy", false),
+            lfo1SyncRateIdx = sj.optInt("lfo1Sr", 4).coerceIn(0, 7),
+            lfo2Enabled = sj.optBoolean("lfo2On", true),
+            lfo2Wave = sj.optInt("lfo2W", 1),
+            lfo2Rate = sj.optDouble("lfo2R", 0.1).toFloat(),
+            lfo2Amount = sj.optDouble("lfo2A", 1.0).toFloat(),
+            lfo2Sync = sj.optBoolean("lfo2Sy", false),
+            lfo2SyncRateIdx = sj.optInt("lfo2Sr", 3).coerceIn(0, 7),
+            arpEnabled = sj.optBoolean("arpOn", false),
+            arpMode = sj.optInt("arpM", 0),
+            arpRateIdx = sj.optInt("arpR", if (schemaVer < 2) 2 else 6).let { r ->
+                if (schemaVer < 2 && r in 0..3) r + 4 else r.coerceIn(0, 7)
+            },
+            arpOctaves = sj.optInt("arpO", 2),
+            arpGate = sj.optDouble("arpG", 0.65).toFloat()
+        )
+        val ms = sj.optJSONArray("ms"); val mt = sj.optJSONArray("mt"); val ma = sj.optJSONArray("ma")
+        if (ms != null && mt != null && ma != null) {
+            for (k in 0 until minOf(8, ms.length())) {
+                st.modSources[k] = ms.getInt(k)
+                st.modTargets[k] = mt.getInt(k)
+                st.modAmounts[k] = ma.getDouble(k).toFloat()
+            }
+        }
+        val sfxArr = sj.optJSONArray("sfx")
+        if (sfxArr != null) {
+            for (sl in 0 until minOf(3, sfxArr.length())) {
+                val sf = sfxArr.getJSONObject(sl)
+                val fxId = sf.optInt("id", 0)
+                st.synthFxSlots[sl] = DawFx.values().firstOrNull { it.id == fxId } ?: DawFx.NONE
+                st.synthFxEnabled[sl] = sf.optBoolean("en", true)
+                val sp = sf.optJSONArray("p")
+                if (sp != null) {
+                    for (k in 0 until minOf(8, sp.length())) st.synthFxParams[sl][k] = sp.getDouble(k).toFloat()
+                }
+            }
+        }
+        return st
+    }
+
     fun serializeProjectJson(
         name: String,
         bpm: Float,
@@ -191,35 +302,7 @@ object ProjectManager {
             tj.put("activeAutoParam", t.activeAutoParam)
 
             // Full SynthState
-            val s = t.synth
-            val sj = JSONObject()
-            sj.put("presetName", s.presetName)
-            sj.put("o1En", s.osc1Enabled); sj.put("o1w", s.osc1Wave); sj.put("o1l", s.osc1Level.toDouble()); sj.put("o1c", s.osc1Coarse.toDouble()); sj.put("o1d", s.osc1Detune.toDouble()); sj.put("o1n", s.osc1Noise.toDouble())
-            sj.put("o2En", s.osc2Enabled); sj.put("o2w", s.osc2Wave); sj.put("o2l", s.osc2Level.toDouble()); sj.put("o2c", s.osc2Coarse.toDouble()); sj.put("o2d", s.osc2Detune.toDouble()); sj.put("o2n", s.osc2Noise.toDouble())
-            sj.put("subEn", s.subEnabled); sj.put("sub", s.subLevel.toDouble()); sj.put("noiseEn", s.noiseEnabled); sj.put("noise", s.noiseLevel.toDouble()); sj.put("fm", s.fmAmount.toDouble())
-            sj.put("fmType", s.filterModel); sj.put("cut", s.cutoff.toDouble()); sj.put("res", s.resonance.toDouble()); sj.put("drv", s.filterDrive.toDouble())
-            sj.put("vA", s.volAttack.toDouble()); sj.put("vD", s.volDecay.toDouble()); sj.put("vS", s.volSustain.toDouble()); sj.put("vR", s.volRelease.toDouble())
-            sj.put("mA", s.modAttack.toDouble()); sj.put("mD", s.modDecay.toDouble()); sj.put("mS", s.modSustain.toDouble()); sj.put("mR", s.modRelease.toDouble())
-            sj.put("lfo1On", s.lfo1Enabled); sj.put("lfo1W", s.lfo1Wave); sj.put("lfo1R", s.lfo1Rate.toDouble())
-            sj.put("lfo1A", s.lfo1Amount.toDouble()); sj.put("lfo1Sy", s.lfo1Sync); sj.put("lfo1Sr", s.lfo1SyncRateIdx)
-            sj.put("lfo2On", s.lfo2Enabled); sj.put("lfo2W", s.lfo2Wave); sj.put("lfo2R", s.lfo2Rate.toDouble())
-            sj.put("lfo2A", s.lfo2Amount.toDouble()); sj.put("lfo2Sy", s.lfo2Sync); sj.put("lfo2Sr", s.lfo2SyncRateIdx)
-            sj.put("arpOn", s.arpEnabled); sj.put("arpM", s.arpMode); sj.put("arpR", s.arpRateIdx); sj.put("arpO", s.arpOctaves); sj.put("arpG", s.arpGate.toDouble())
-            val ms = JSONArray(); val mt = JSONArray(); val ma = JSONArray()
-            for (k in 0 until 8) { ms.put(s.modSources[k]); mt.put(s.modTargets[k]); ma.put(s.modAmounts[k].toDouble()) }
-            sj.put("ms", ms); sj.put("mt", mt); sj.put("ma", ma)
-            val sfxArr = JSONArray()
-            for (sl in 0 until 3) {
-                val sf = JSONObject()
-                sf.put("id", s.synthFxSlots[sl].id)
-                sf.put("en", s.synthFxEnabled[sl])
-                val sp = JSONArray()
-                for (pv in s.synthFxParams[sl]) sp.put(pv.toDouble())
-                sf.put("p", sp)
-                sfxArr.put(sf)
-            }
-            sj.put("sfx", sfxArr)
-            tj.put("synthState", sj)
+            tj.put("synthState", serializeSynthStateJson(t.synth))
 
             // Automation lanes
             val autoObj = JSONObject()
@@ -420,79 +503,11 @@ object ProjectManager {
                     }
                 }
                 val synthState = tj.optJSONObject("synthState")?.let { sj ->
-                    val st = SynthState(
-                        presetName = sj.optString("presetName", tj.optString("presetName", "Init SuperSaw")),
-                        osc1Enabled = sj.optBoolean("o1En", true),
-                        osc1Wave = sj.optInt("o1w", 4),
-                        osc1Level = sj.optDouble("o1l", 0.85).toFloat(),
-                        osc1Coarse = sj.optDouble("o1c", 0.5).toFloat(),
-                        osc1Detune = sj.optDouble("o1d", 0.25).toFloat(),
-                        osc1Noise = sj.optDouble("o1n", 0.0).toFloat(),
-                        osc2Enabled = sj.optBoolean("o2En", true),
-                        osc2Wave = sj.optInt("o2w", 2),
-                        osc2Level = sj.optDouble("o2l", 0.6).toFloat(),
-                        osc2Coarse = sj.optDouble("o2c", 0.5).toFloat(),
-                        osc2Detune = sj.optDouble("o2d", 0.35).toFloat(),
-                        osc2Noise = sj.optDouble("o2n", 0.0).toFloat(),
-                        subEnabled = sj.optBoolean("subEn", true),
-                        subLevel = sj.optDouble("sub", 0.25).toFloat(),
-                        noiseEnabled = sj.optBoolean("noiseEn", true),
-                        noiseLevel = sj.optDouble("noise", 0.03).toFloat(),
-                        fmAmount = sj.optDouble("fm", 0.2).toFloat(),
-                        filterModel = sj.optInt("fmType", 1),
-                        cutoff = sj.optDouble("cut", 0.72).toFloat(),
-                        resonance = sj.optDouble("res", 0.28).toFloat(),
-                        filterDrive = sj.optDouble("drv", 0.15).toFloat(),
-                        volAttack = sj.optDouble("vA", 0.01).toFloat(),
-                        volDecay = sj.optDouble("vD", 0.35).toFloat(),
-                        volSustain = sj.optDouble("vS", 0.72).toFloat(),
-                        volRelease = sj.optDouble("vR", 0.35).toFloat(),
-                        modAttack = sj.optDouble("mA", 0.01).toFloat(),
-                        modDecay = sj.optDouble("mD", 0.4).toFloat(),
-                        modSustain = sj.optDouble("mS", 0.2).toFloat(),
-                        modRelease = sj.optDouble("mR", 0.3).toFloat(),
-                        lfo1Enabled = sj.optBoolean("lfo1On", true),
-                        lfo1Wave = sj.optInt("lfo1W", 0),
-                        lfo1Rate = sj.optDouble("lfo1R", 0.2).toFloat(),
-                        lfo1Amount = sj.optDouble("lfo1A", 1.0).toFloat(),
-                        lfo1Sync = sj.optBoolean("lfo1Sy", false),
-                        lfo1SyncRateIdx = sj.optInt("lfo1Sr", 4).coerceIn(0, 7),
-                        lfo2Enabled = sj.optBoolean("lfo2On", true),
-                        lfo2Wave = sj.optInt("lfo2W", 1),
-                        lfo2Rate = sj.optDouble("lfo2R", 0.1).toFloat(),
-                        lfo2Amount = sj.optDouble("lfo2A", 1.0).toFloat(),
-                        lfo2Sync = sj.optBoolean("lfo2Sy", false),
-                        lfo2SyncRateIdx = sj.optInt("lfo2Sr", 3).coerceIn(0, 7),
-                        arpEnabled = sj.optBoolean("arpOn", false),
-                        arpMode = sj.optInt("arpM", 0),
-                        arpRateIdx = sj.optInt("arpR", if (schemaVer < 2) 2 else 6).let { r ->
-                            if (schemaVer < 2 && r in 0..3) r + 4 else r.coerceIn(0, 7)
-                        },
-                        arpOctaves = sj.optInt("arpO", 2),
-                        arpGate = sj.optDouble("arpG", 0.65).toFloat()
+                    parseSynthStateJson(
+                        sj,
+                        fallbackPresetName = tj.optString("presetName", "Init SuperSaw"),
+                        schemaVer = schemaVer
                     )
-                    val ms = sj.optJSONArray("ms"); val mt = sj.optJSONArray("mt"); val ma = sj.optJSONArray("ma")
-                    if (ms != null && mt != null && ma != null) {
-                        for (k in 0 until minOf(8, ms.length())) {
-                            st.modSources[k] = ms.getInt(k)
-                            st.modTargets[k] = mt.getInt(k)
-                            st.modAmounts[k] = ma.getDouble(k).toFloat()
-                        }
-                    }
-                    val sfxArr = sj.optJSONArray("sfx")
-                    if (sfxArr != null) {
-                        for (sl in 0 until minOf(3, sfxArr.length())) {
-                            val sf = sfxArr.getJSONObject(sl)
-                            val fxId = sf.optInt("id", 0)
-                            st.synthFxSlots[sl] = DawFx.values().firstOrNull { it.id == fxId } ?: DawFx.NONE
-                            st.synthFxEnabled[sl] = sf.optBoolean("en", true)
-                            val sp = sf.optJSONArray("p")
-                            if (sp != null) {
-                                for (k in 0 until minOf(8, sp.length())) st.synthFxParams[sl][k] = sp.getDouble(k).toFloat()
-                            }
-                        }
-                    }
-                    st
                 }
                 specs.add(
                     LoadedTrackSpec(
