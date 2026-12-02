@@ -56,6 +56,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var fxScroll: ScrollView
     private lateinit var mixerScroll: HorizontalScrollView
     private lateinit var midiInputManager: MidiInputManager
+    private lateinit var billingManager: BillingManager
 
     private val tracks = mutableListOf<DawTrackState>()
     private var selectedTrackIdx = 0
@@ -170,12 +171,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private val permLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) autoLoadGrandPiano()
-    }
-
     private val folderPicker = registerForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
@@ -230,6 +225,11 @@ class MainActivity : AppCompatActivity() {
         instrumentScroll = findViewById(R.id.instrumentPanelScroll)
         fxScroll = findViewById(R.id.fxPanelScroll)
         mixerScroll = findViewById(R.id.mixerPanelScroll)
+
+        billingManager = BillingManager(this) { unlocked ->
+            if (unlocked) rebuildTrackList()
+        }
+        billingManager.startConnection()
 
         setupTransportAndMenu()
         setupBrowser()
@@ -1520,21 +1520,6 @@ class MainActivity : AppCompatActivity() {
         return candidates.firstOrNull { it.exists() && it.canRead() }
     }
 
-    private fun checkStorageAndLoadPiano() {
-        val localIns = findPianoInsFile()
-        if (localIns != null) {
-            autoLoadGrandPiano()
-            return
-        }
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE)
-            == PackageManager.PERMISSION_GRANTED
-        ) {
-            autoLoadGrandPiano()
-        } else {
-            permLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
-        }
-    }
-
     private fun autoLoadGrandPiano() {
         val pianoTrack = tracks.firstOrNull { it.catalogItem.engineType == DawEngineType.GRAND } ?: return
         val insFile = findPianoInsFile() ?: return
@@ -1705,6 +1690,8 @@ class MainActivity : AppCompatActivity() {
             popup.menu.add(0, 3, 4, "Open Project...")
             popup.menu.add(0, 4, 5, "Export Audio (WAV)...")
             popup.menu.add(0, 6, 6, "Help / Controls Guide...")
+            popup.menu.add(0, 7, 7, if (billingManager.isProUnlocked) "Dove Pro: Unlocked ★" else "Upgrade to Dove Pro...")
+            popup.menu.add(0, 8, 8, "About, Privacy & Licenses...")
             popup.setOnMenuItemClickListener { item ->
                 when (item.itemId) {
                     1 -> showStartupProjectDialog()
@@ -1713,6 +1700,8 @@ class MainActivity : AppCompatActivity() {
                     3 -> showOpenProjectDialog()
                     4 -> showExportDialog()
                     6 -> showHelpDialog()
+                    7 -> showUpgradeProDialog()
+                    8 -> showAboutAndLicensesDialog()
                 }
                 true
             }
@@ -1965,6 +1954,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun addTrackFromCatalog(item: InstrumentCatalogItem, autoSelect: Boolean, recordUndo: Boolean = true) {
+        if (recordUndo && !isRestoringState && !billingManager.isProUnlocked && tracks.size >= BillingManager.FREE_MAX_TRACKS) {
+            showUpgradeProDialog()
+            return
+        }
         if (tracks.size >= 64) return
         val newIdx = (0 until 64).firstOrNull { idx -> tracks.none { it.index == idx } } ?: return
         if (recordUndo) pushUndoSnapshot()
@@ -3836,6 +3829,47 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun showUpgradeProDialog() {
+        val statusMsg = if (billingManager.isProUnlocked) {
+            "Dove Pro is unlocked on this device. You can create up to 64 tracks across all projects."
+        } else {
+            "Free includes all instruments, PolySynth, Mixer, FX racks, Automation, and WAV/M4A/FLAC/MIDI export with up to ${BillingManager.FREE_MAX_TRACKS} tracks.\n\nUnlock Dove Pro (${billingManager.proPriceLabel}, one-time purchase) for unlimited tracks (up to 64) with zero subscriptions."
+        }
+        val builder = AlertDialog.Builder(this)
+            .setTitle(if (billingManager.isProUnlocked) "Dove Pro Unlocked" else "Upgrade to Dove Pro")
+            .setMessage(statusMsg)
+        if (!billingManager.isProUnlocked) {
+            builder.setPositiveButton("Unlock Pro (${billingManager.proPriceLabel})") { _, _ ->
+                billingManager.launchUpgradeFlow(this)
+            }
+            builder.setNeutralButton("Restore Purchase") { _, _ ->
+                billingManager.restorePurchases(silent = false)
+            }
+            builder.setNegativeButton("Not Now", null)
+        } else {
+            builder.setPositiveButton("OK", null)
+        }
+        showThemedDialog(builder)
+    }
+
+    private fun showAboutAndLicensesDialog() {
+        val msg = """
+            Dove Mobile DAW v1.0.0 (com.semanticspace)
+
+            Audio Engine: C++20 DSP + Google Oboe
+            Billing: Google Play Billing Library
+            Samples & Kits: Bundled CC0 / public-domain multi-sampled instruments & percussion kits under app assets.
+
+            Privacy: Dove collects no personal data and stores all projects and exported audio locally on your device.
+        """.trimIndent()
+        showThemedDialog(
+            AlertDialog.Builder(this)
+                .setTitle("About & Licenses")
+                .setMessage(msg)
+                .setPositiveButton("Close", null)
+        )
+    }
+
     private fun pillDrawable(fillHex: String, strokeHex: String, radius: Float): GradientDrawable {
         return GradientDrawable().apply {
             setColor(Color.parseColor(fillHex))
@@ -3875,6 +3909,13 @@ class MainActivity : AppCompatActivity() {
         triggerAutosave(fromLifecyclePause = true)
         midiInputManager.stop()
         AudioEngine.nativeStop()
+    }
+
+    override fun onDestroy() {
+        if (::billingManager.isInitialized) {
+            billingManager.destroy()
+        }
+        super.onDestroy()
     }
 
     private fun updateStatus() {
