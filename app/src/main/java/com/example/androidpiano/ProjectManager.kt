@@ -552,7 +552,7 @@ object ProjectManager {
         val totalFrames = (seconds * sampleRate).toInt().coerceAtLeast(sampleRate / 4)
         val stereoFloats = FloatArray(totalFrames * 2)
 
-        onProgress?.invoke(5, "Rendering audio silently...")
+        onProgress?.invoke(5, "Rendering audio...")
         AudioEngine.nativeRenderOfflineEx(stereoFloats, totalFrames, sampleRate, startBeat, isolatedTrackEngineIdx)
 
         onProgress?.invoke(75, "Encoding ${format.label}...")

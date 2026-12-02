@@ -202,6 +202,8 @@ class MainActivity : AppCompatActivity() {
         val tracksSnapshot: List<DawTrackState>
     )
     private var pendingExportSpec: PendingExportSpec? = null
+    private var pendingApprovedExport: Pair<Uri, PendingExportSpec>? = null
+    private var isActivityResumed: Boolean = false
 
     private val exportFilePicker = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -210,7 +212,12 @@ class MainActivity : AppCompatActivity() {
         val spec = pendingExportSpec
         pendingExportSpec = null
         if (res.resultCode == RESULT_OK && uri != null && spec != null) {
-            startExportWithProgress(uri, spec)
+            if (isActivityResumed) {
+                startExportWithProgress(uri, spec)
+            } else {
+                // Defer until onResume() finishes restarting and syncing the native audio engine
+                pendingApprovedExport = uri to spec
+            }
         }
     }
 
@@ -1551,6 +1558,22 @@ class MainActivity : AppCompatActivity() {
             AudioEngine.nativeSetPlaying(false)
             findViewById<ImageButton>(R.id.btnPlay).setImageResource(R.drawable.ic_play)
         }
+        // Ensure all track parameters, synth patches, FX, and clip MIDI events are freshly synced before offline render
+        AudioEngine.nativeSetBpm(bpm)
+        AudioEngine.nativeSetMasterVolume(masterVolume)
+        AudioEngine.nativeSetMasterPan(masterPan)
+        for (t in spec.tracksSnapshot) {
+            AudioEngine.nativeSetTrackActive(t.index, true)
+            AudioEngine.nativeSetTrackInstrument(t.index, t.catalogItem.engineType.id)
+            AudioEngine.nativeSetTrackVolume(t.index, t.volume)
+            AudioEngine.nativeSetTrackPan(t.index, t.pan)
+            AudioEngine.nativeSetTrackMute(t.index, t.mute)
+            AudioEngine.nativeSetTrackSolo(t.index, t.solo)
+            if (t.catalogItem.engineType == DawEngineType.POLYSYNTH) {
+                SynthPresets.syncSynthToEngine(t)
+            }
+            syncTrackToEngine(t)
+        }
 
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1594,7 +1617,7 @@ class MainActivity : AppCompatActivity() {
                     val p = AudioEngine.nativeGetExportProgress().coerceIn(0, 70)
                     bar.progress = p
                     pctLbl.text = "$p%"
-                    statusLbl.text = "Rendering audio silently... $p%"
+                    statusLbl.text = "Rendering audio... $p%"
                 }
                 uiHandler.postDelayed(this, 80)
             }
@@ -4060,9 +4083,15 @@ class MainActivity : AppCompatActivity() {
         midiInputManager.start()
         uiHandler.post(playheadTicker)
         updateStatus()
+        isActivityResumed = true
+        pendingApprovedExport?.let { (uri, spec) ->
+            pendingApprovedExport = null
+            startExportWithProgress(uri, spec)
+        }
     }
 
     override fun onPause() {
+        isActivityResumed = false
         super.onPause()
         uiHandler.removeCallbacks(playheadTicker)
         uiHandler.removeCallbacks(debouncedAutosaveRunnable)

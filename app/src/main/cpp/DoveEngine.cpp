@@ -462,9 +462,21 @@ void DoveEngine::renderOffline(float* outInterleaved, int32_t totalFrames, int t
 
     mSampleRate = targetSampleRate;
     silenceAllVoices();
+    mSeekClearVoices.store(false, std::memory_order_release);
+    for (auto& track : mTracks) {
+        if (!track.active) continue;
+        track.synth.init(targetSampleRate);
+        for (auto& slot : track.fx) {
+            slot.init(targetSampleRate);
+        }
+    }
+    for (auto& slot : mMasterFx) {
+        slot.init(targetSampleRate);
+    }
     mIsolatedTrack.store(isolatedTrackIdx, std::memory_order_relaxed);
     mMetronome.store(false, std::memory_order_relaxed);
     mMetronomeEnv = 0.0f;
+    mLastMetronomeBeat = -1;
     mPlayheadBeat.store(startBeat, std::memory_order_relaxed);
     mLooping.store(false, std::memory_order_relaxed);
     mPlaying.store(true, std::memory_order_relaxed);
@@ -480,12 +492,23 @@ void DoveEngine::renderOffline(float* outInterleaved, int32_t totalFrames, int t
     }
 
     silenceAllVoices();
+    mSeekClearVoices.store(false, std::memory_order_release);
     mIsolatedTrack.store(-1, std::memory_order_relaxed);
     mMetronome.store(savedMetro, std::memory_order_relaxed);
     mPlaying.store(savedPlaying, std::memory_order_relaxed);
     mLooping.store(savedLoop, std::memory_order_relaxed);
     mPlayheadBeat.store(savedBeat, std::memory_order_relaxed);
     mSampleRate = savedSr;
+    for (auto& track : mTracks) {
+        if (!track.active) continue;
+        track.synth.init(savedSr);
+        for (auto& slot : track.fx) {
+            slot.init(savedSr);
+        }
+    }
+    for (auto& slot : mMasterFx) {
+        slot.init(savedSr);
+    }
     mExportProgressPct.store(70, std::memory_order_relaxed);
     mOfflineRendering.store(false, std::memory_order_release);
 }
