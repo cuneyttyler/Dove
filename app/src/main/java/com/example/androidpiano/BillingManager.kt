@@ -2,6 +2,7 @@ package com.example.androidpiano
 
 import android.app.Activity
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
@@ -35,8 +36,10 @@ class BillingManager(
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val isDebugBuild: Boolean =
+        (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
 
-    var isProUnlocked: Boolean = prefs.getBoolean(KEY_PRO_UNLOCKED, false)
+    var isProUnlocked: Boolean = isDebugBuild || prefs.getBoolean(KEY_PRO_UNLOCKED, false)
         private set
 
     var proPriceLabel: String = "$9.99"
@@ -113,8 +116,9 @@ class BillingManager(
                 for (p in purchases) {
                     if (handlePurchase(p)) owned = true
                 }
-                if (owned != isProUnlocked) {
-                    setProUnlocked(owned)
+                val effectiveOwned = isDebugBuild || owned
+                if (effectiveOwned != isProUnlocked) {
+                    setProUnlocked(effectiveOwned)
                 }
                 if (!silent) {
                     mainHandler.post {
@@ -191,9 +195,12 @@ class BillingManager(
     }
 
     private fun setProUnlocked(unlocked: Boolean) {
-        if (isProUnlocked == unlocked) return
-        isProUnlocked = unlocked
-        prefs.edit().putBoolean(KEY_PRO_UNLOCKED, unlocked).apply()
-        mainHandler.post { onProStateChanged(unlocked) }
+        val effectiveUnlocked = isDebugBuild || unlocked
+        if (isProUnlocked == effectiveUnlocked) return
+        isProUnlocked = effectiveUnlocked
+        if (!isDebugBuild || unlocked) {
+            prefs.edit().putBoolean(KEY_PRO_UNLOCKED, unlocked).apply()
+        }
+        mainHandler.post { onProStateChanged(effectiveUnlocked) }
     }
 }
