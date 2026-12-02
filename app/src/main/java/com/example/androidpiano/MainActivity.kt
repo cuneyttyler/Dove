@@ -72,7 +72,8 @@ class MainActivity : AppCompatActivity() {
     private var selectedClipId: Long? = null
     private var copiedClip: DawClip? = null
     private var copiedClips: List<Triple<Int, Int, DawClip>> = emptyList() // (trackOffset, stepOffset, clipSnapshot)
-    private var copiedNotes: List<Triple<Int, Int, Int>> = emptyList() // (offsetStep, midiNote, lenSteps)
+    private data class CopiedNote(val offsetStep: Int, val midiNote: Int, val lenSteps: Int, val muted: Boolean)
+    private var copiedNotes: List<CopiedNote> = emptyList()
     private var showingBrowserFx = false
     private var isPlaying = false
     private var isRecording = false
@@ -454,11 +455,19 @@ class MainActivity : AppCompatActivity() {
                 val totalParts = mergeRuns.sumOf { it.second.size }
                 popup.menu.add(0, 8, 4, "Merge Adjacent Clips ($totalParts)")
             }
+            val anyUnmuted = targets.any { !it.second.muted }
             popup.menu.add(0, 2, 5, if (count > 1) "Copy Selected ($count clips)" else "Copy Clip")
             popup.menu.add(0, 7, 6, if (count > 1) "Cut Selected ($count clips)" else "Cut Clip")
             popup.menu.add(0, 3, 7, if (count > 1) "Duplicate Selected ($count clips)" else "Duplicate Clip")
-            popup.menu.add(0, 4, 8, if (count > 1) "Delete Selected ($count clips)" else "Delete Clip")
-            if (count > 1) popup.menu.add(0, 6, 9, "Clear Selection")
+            popup.menu.add(
+                0,
+                10,
+                8,
+                if (count > 1) (if (anyUnmuted) "Mute Selected ($count clips)" else "Unmute Selected ($count clips)")
+                else (if (anyUnmuted) "Mute Clip" else "Unmute Clip")
+            )
+            popup.menu.add(0, 4, 9, if (count > 1) "Delete Selected ($count clips)" else "Delete Clip")
+            if (count > 1) popup.menu.add(0, 6, 10, "Clear Selection")
             popup.setOnDismissListener { (anchor.parent as? android.view.ViewGroup)?.removeView(anchor) }
             popup.setOnMenuItemClickListener { item ->
                 val t = tracks.getOrNull(trackPos) ?: return@setOnMenuItemClickListener true
@@ -498,7 +507,9 @@ class MainActivity : AppCompatActivity() {
                                 cl.startStep + span,
                                 cl.lengthSteps,
                                 cl.notes.toMutableSet(),
-                                cl.noteLengths.toMutableMap()
+                                cl.noteLengths.toMutableMap(),
+                                cl.muted,
+                                cl.mutedNotes.toMutableSet()
                             )
                             trk.clips.add(dup)
                             newIds.add(dup.id)
@@ -510,6 +521,21 @@ class MainActivity : AppCompatActivity() {
                         arrangementView.selectedClipIds.addAll(newIds)
                         selectedClipId = newIds.lastOrNull()
                         arrangementView.selectedClipId = selectedClipId
+                        pianoRoll.invalidate()
+                        triggerAutosave()
+                    }
+                    10 -> {
+                        pushUndoSnapshot()
+                        val targetMuted = targets.any { !it.second.muted }
+                        val touched = mutableSetOf<DawTrackState>()
+                        for ((pos, cl) in targets) {
+                            val trk = tracks.getOrNull(pos) ?: continue
+                            cl.muted = targetMuted
+                            touched.add(trk)
+                        }
+                        for (trk in touched) syncTrackToEngine(trk)
+                        arrangementView.tracks = tracks.toList()
+                        arrangementView.invalidate()
                         pianoRoll.invalidate()
                         triggerAutosave()
                     }
@@ -556,7 +582,9 @@ class MainActivity : AppCompatActivity() {
                                     (snappedStep + stepOff).coerceAtLeast(0),
                                     src.lengthSteps,
                                     src.notes.toMutableSet(),
-                                    src.noteLengths.toMutableMap()
+                                    src.noteLengths.toMutableMap(),
+                                    src.muted,
+                                    src.mutedNotes.toMutableSet()
                                 )
                                 targetTrk.clips.add(pasted)
                                 newIds.add(pasted.id)
@@ -573,7 +601,15 @@ class MainActivity : AppCompatActivity() {
                         } else {
                             copiedClip?.let { src ->
                                 pushUndoSnapshot()
-                                val pasted = DawClip(System.nanoTime(), snappedStep, src.lengthSteps, src.notes.toMutableSet(), src.noteLengths.toMutableMap())
+                                val pasted = DawClip(
+                                    System.nanoTime(),
+                                    snappedStep,
+                                    src.lengthSteps,
+                                    src.notes.toMutableSet(),
+                                    src.noteLengths.toMutableMap(),
+                                    src.muted,
+                                    src.mutedNotes.toMutableSet()
+                                )
                                 t.clips.add(pasted)
                                 selectedClipId = pasted.id
                                 syncTrackToEngine(t)
@@ -715,8 +751,10 @@ class MainActivity : AppCompatActivity() {
                     for ((trk, clip) in targets) {
                         val quantized = mutableSetOf<Pair<Int, Int>>()
                         val qLens = mutableMapOf<Pair<Int, Int>, Int>()
+                        val qMuted = mutableSetOf<Pair<Int, Int>>()
                         for ((step, note) in clip.notes) {
-                            val oldLen = (clip.noteLengths[Pair(step, note)] ?: 1).coerceAtLeast(1)
+                            val origKey = Pair(step, note)
+                            val oldLen = (clip.noteLengths[origKey] ?: 1).coerceAtLeast(1)
                             val oldEnd = step + oldLen
                             val newStart = if (qMode == 0 || qMode == 2) {
                                 snapVal(step).coerceIn(0, (clip.lengthSteps - 1).coerceAtLeast(0))
@@ -734,11 +772,14 @@ class MainActivity : AppCompatActivity() {
                             val newKey = Pair(newStart, note)
                             quantized.add(newKey)
                             qLens[newKey] = newLen
+                            if (origKey in clip.mutedNotes) qMuted.add(newKey)
                         }
                         clip.notes.clear()
                         clip.notes.addAll(quantized)
                         clip.noteLengths.clear()
                         clip.noteLengths.putAll(qLens)
+                        clip.mutedNotes.clear()
+                        clip.mutedNotes.addAll(qMuted)
                         totalNotes += clip.notes.size
                         touchedTracks.add(trk)
                     }
@@ -1224,7 +1265,7 @@ class MainActivity : AppCompatActivity() {
             }
             t.clips.clear()
             for (c in spec.clips) {
-                t.clips.add(DawClip(c.id, c.startStep, c.lengthSteps, c.notes.toMutableSet(), c.noteLengths.toMutableMap()))
+                t.clips.add(DawClip(c.id, c.startStep, c.lengthSteps, c.notes.toMutableSet(), c.noteLengths.toMutableMap(), c.muted, c.mutedNotes.toMutableSet()))
             }
             AudioEngine.nativeSetTrackVolume(t.index, t.volume)
             AudioEngine.nativeSetTrackPan(t.index, t.pan)
@@ -1735,13 +1776,16 @@ class MainActivity : AppCompatActivity() {
                 val shift = targetClip.startStep - globalStep
                 val shiftedNotes = mutableSetOf<Pair<Int, Int>>()
                 val shiftedLens = mutableMapOf<Pair<Int, Int>, Int>()
+                val shiftedMuted = mutableSetOf<Pair<Int, Int>>()
                 for (k in targetClip.notes) {
                     val nk = Pair(k.first + shift, k.second)
                     shiftedNotes.add(nk)
                     shiftedLens[nk] = targetClip.noteLengths[k] ?: 1
+                    if (k in targetClip.mutedNotes) shiftedMuted.add(nk)
                 }
                 targetClip.notes.clear(); targetClip.notes.addAll(shiftedNotes)
                 targetClip.noteLengths.clear(); targetClip.noteLengths.putAll(shiftedLens)
+                targetClip.mutedNotes.clear(); targetClip.mutedNotes.addAll(shiftedMuted)
                 targetClip.startStep = globalStep
                 targetClip.lengthSteps += shift
             }
@@ -2290,10 +2334,10 @@ class MainActivity : AppCompatActivity() {
             Triple(
                 pos - minTrackPos,
                 cl.startStep - minStep,
-                DawClip(0L, 0, cl.lengthSteps, cl.notes.toMutableSet(), cl.noteLengths.toMutableMap())
+                DawClip(0L, 0, cl.lengthSteps, cl.notes.toMutableSet(), cl.noteLengths.toMutableMap(), cl.muted, cl.mutedNotes.toMutableSet())
             )
         }
-        copiedClip = DawClip(0L, 0, fallbackClip.lengthSteps, fallbackClip.notes.toMutableSet(), fallbackClip.noteLengths.toMutableMap())
+        copiedClip = DawClip(0L, 0, fallbackClip.lengthSteps, fallbackClip.notes.toMutableSet(), fallbackClip.noteLengths.toMutableMap(), fallbackClip.muted, fallbackClip.mutedNotes.toMutableSet())
     }
 
     private fun deleteClipsFromTracks(targets: List<Pair<Int, DawClip>>, fallbackTrack: DawTrackState) {
@@ -2374,20 +2418,24 @@ class MainActivity : AppCompatActivity() {
             val mergedLen = (mergedEnd - mergedStart).coerceAtLeast(1)
             val newNotes = mutableSetOf<Pair<Int, Int>>()
             val newLens = mutableMapOf<Pair<Int, Int>, Int>()
+            val newMuted = mutableSetOf<Pair<Int, Int>>()
+            val allMuted = group.all { it.muted }
             for (c in group) {
                 for ((relStep, midi) in c.notes) {
                     val newRel = (c.startStep + relStep) - mergedStart
                     if (newRel >= 0) {
+                        val origKey = Pair(relStep, midi)
                         val key = Pair(newRel, midi)
-                        val len = (c.noteLengths[Pair(relStep, midi)] ?: 1).coerceAtLeast(1)
+                        val len = (c.noteLengths[origKey] ?: 1).coerceAtLeast(1)
                         newNotes.add(key)
                         newLens[key] = maxOf(newLens[key] ?: 0, len)
+                        if ((!allMuted && c.muted) || origKey in c.mutedNotes) newMuted.add(key)
                     }
                 }
             }
             val removeIds = group.map { it.id }.toSet()
             trk.clips.removeAll { it.id in removeIds }
-            val merged = DawClip(System.nanoTime(), mergedStart, mergedLen, newNotes, newLens)
+            val merged = DawClip(System.nanoTime(), mergedStart, mergedLen, newNotes, newLens, allMuted, newMuted)
             trk.clips.add(merged)
             newSelectedIds.add(merged.id)
             touched.add(trk)
@@ -2413,11 +2461,15 @@ class MainActivity : AppCompatActivity() {
         val rightLen = origEnd - splitStep
         val leftNotes = mutableSetOf<Pair<Int, Int>>()
         val leftLens = mutableMapOf<Pair<Int, Int>, Int>()
+        val leftMuted = mutableSetOf<Pair<Int, Int>>()
         val rightNotes = mutableSetOf<Pair<Int, Int>>()
         val rightLens = mutableMapOf<Pair<Int, Int>, Int>()
+        val rightMuted = mutableSetOf<Pair<Int, Int>>()
 
         for ((relStep, midi) in clip.notes) {
-            val len = (clip.noteLengths[Pair(relStep, midi)] ?: 1).coerceAtLeast(1)
+            val origKey = Pair(relStep, midi)
+            val len = (clip.noteLengths[origKey] ?: 1).coerceAtLeast(1)
+            val wasMuted = origKey in clip.mutedNotes
             val absStart = origStart + relStep
             val absEnd = absStart + len
             if (absStart < splitStep) {
@@ -2425,22 +2477,25 @@ class MainActivity : AppCompatActivity() {
                 val lk = Pair(relStep, midi)
                 leftNotes.add(lk)
                 leftLens[lk] = keepLen
+                if (wasMuted) leftMuted.add(lk)
                 if (absEnd > splitStep) {
                     val rk = Pair(0, midi)
                     val remLen = (absEnd - splitStep).coerceAtLeast(1)
                     rightNotes.add(rk)
                     rightLens[rk] = remLen
+                    if (wasMuted) rightMuted.add(rk)
                 }
             } else {
                 val rk = Pair(absStart - splitStep, midi)
                 rightNotes.add(rk)
                 rightLens[rk] = len
+                if (wasMuted) rightMuted.add(rk)
             }
         }
 
         t.clips.removeAll { it.id == clip.id }
-        val leftClip = DawClip(System.nanoTime(), origStart, leftLen, leftNotes, leftLens)
-        val rightClip = DawClip(System.nanoTime() + 1L, splitStep, rightLen, rightNotes, rightLens)
+        val leftClip = DawClip(System.nanoTime(), origStart, leftLen, leftNotes, leftLens, clip.muted, leftMuted)
+        val rightClip = DawClip(System.nanoTime() + 1L, splitStep, rightLen, rightNotes, rightLens, clip.muted, rightMuted)
         t.clips.add(leftClip)
         t.clips.add(rightClip)
         syncTrackToEngine(t)
@@ -2456,7 +2511,7 @@ class MainActivity : AppCompatActivity() {
     private fun copyNotesToClipboard(selItems: List<Triple<DawClip, Pair<Int, Int>, Int>>) {
         val minAbs = selItems.minOf { (c, k, _) -> c.startStep + k.first }
         copiedNotes = selItems.map { (c, k, len) ->
-            Triple((c.startStep + k.first) - minAbs, k.second, len)
+            CopiedNote((c.startStep + k.first) - minAbs, k.second, len, k in c.mutedNotes)
         }
     }
 
@@ -2467,16 +2522,24 @@ class MainActivity : AppCompatActivity() {
         val popup = PopupMenu(this, anchor)
 
         if (selItems.isNotEmpty()) {
+            val anyUnmuted = selItems.any { (clip, key, _) -> key !in clip.mutedNotes }
             popup.menu.add(0, 1, 1, "Copy Selected (${selItems.size})")
             popup.menu.add(0, 7, 2, "Cut Selected (${selItems.size})")
             popup.menu.add(0, 2, 3, "Duplicate Selected")
-            popup.menu.add(0, 4, 5, "Delete Selected")
-            popup.menu.add(0, 6, 7, "Clear Selection")
+            popup.menu.add(
+                0,
+                8,
+                5,
+                if (selItems.size > 1) (if (anyUnmuted) "Mute Selected (${selItems.size})" else "Unmute Selected (${selItems.size})")
+                else (if (anyUnmuted) "Mute Note" else "Unmute Note")
+            )
+            popup.menu.add(0, 4, 6, "Delete Selected")
+            popup.menu.add(0, 6, 8, "Clear Selection")
         }
         if (copiedNotes.isNotEmpty()) {
             popup.menu.add(0, 3, 4, "Paste Notes (${copiedNotes.size})")
         }
-        popup.menu.add(0, 5, 6, "Select All in Clip")
+        popup.menu.add(0, 5, 7, "Select All in Clip")
 
         popup.setOnDismissListener { (anchor.parent as? android.view.ViewGroup)?.removeView(anchor) }
         popup.setOnMenuItemClickListener { item ->
@@ -2502,6 +2565,7 @@ class MainActivity : AppCompatActivity() {
                             val nk = Pair(newRel, key.second)
                             clip.notes.add(nk)
                             clip.noteLengths[nk] = len
+                            if (key in clip.mutedNotes) clip.mutedNotes.add(nk)
                             val neededLen = ((newRel + len + 15) / 16) * 16
                             if (neededLen > clip.lengthSteps) clip.lengthSteps = neededLen
                             newSel.add(Pair(clip.id, nk))
@@ -2509,6 +2573,19 @@ class MainActivity : AppCompatActivity() {
                         pianoRoll.setSelectedNoteIds(newSel)
                         syncTrackToEngine(t)
                         arrangementView.tracks = tracks.toList()
+                        triggerAutosave()
+                    }
+                }
+                8 -> {
+                    if (selItems.isNotEmpty()) {
+                        pushUndoSnapshot()
+                        val targetMuted = selItems.any { (clip, key, _) -> key !in clip.mutedNotes }
+                        for ((clip, key, _) in selItems) {
+                            if (targetMuted) clip.mutedNotes.add(key) else clip.mutedNotes.remove(key)
+                        }
+                        syncTrackToEngine(t)
+                        arrangementView.tracks = tracks.toList()
+                        pianoRoll.invalidate()
                         triggerAutosave()
                     }
                 }
@@ -2520,11 +2597,12 @@ class MainActivity : AppCompatActivity() {
                             ?: DawClip(System.nanoTime(), (tappedStep / 16) * 16, 16).also { t.clips.add(it) }
                         val baseRel = (tappedStep - targetClip.startStep).coerceAtLeast(0)
                         val newSel = mutableListOf<Pair<Long, Pair<Int, Int>>>()
-                        for ((off, note, len) in copiedNotes) {
-                            val nk = Pair(baseRel + off, note)
+                        for (cn in copiedNotes) {
+                            val nk = Pair(baseRel + cn.offsetStep, cn.midiNote)
                             targetClip.notes.add(nk)
-                            targetClip.noteLengths[nk] = len
-                            val neededLen = ((nk.first + len + 15) / 16) * 16
+                            targetClip.noteLengths[nk] = cn.lenSteps
+                            if (cn.muted) targetClip.mutedNotes.add(nk)
+                            val neededLen = ((nk.first + cn.lenSteps + 15) / 16) * 16
                             if (neededLen > targetClip.lengthSteps) targetClip.lengthSteps = neededLen
                             newSel.add(Pair(targetClip.id, nk))
                         }
@@ -2760,6 +2838,7 @@ class MainActivity : AppCompatActivity() {
                 val sel = t.clips.firstOrNull { it.id == pianoRoll.selectedClipId }
                 sel?.notes?.clear()
                 sel?.noteLengths?.clear()
+                sel?.mutedNotes?.clear()
                 pianoRoll.clearSelectedNotes()
             }
             syncTrackToEngine(t)
@@ -3152,9 +3231,11 @@ class MainActivity : AppCompatActivity() {
         }
         AudioEngine.nativeClearTrackEvents(t.index)
         for (clip in t.clips) {
+            if (clip.muted) continue
             for ((relStep, note) in clip.notes) {
                 if (relStep !in 0 until clip.lengthSteps) continue
                 val pair = Pair(relStep, note)
+                if (pair in clip.mutedNotes) continue
                 if (Pair(clip.id, pair) in activeRecKeys) continue
                 val beat = (clip.startStep + relStep) * 0.25
                 val maxLen = (clip.lengthSteps - relStep).coerceAtLeast(1)

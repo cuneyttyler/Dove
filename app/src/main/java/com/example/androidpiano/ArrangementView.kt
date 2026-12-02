@@ -105,7 +105,8 @@ class ArrangementView @JvmOverloads constructor(
         val origStart: Int,
         val origLen: Int,
         val origNotes: Set<Pair<Int, Int>>,
-        val origNoteLengths: Map<Pair<Int, Int>, Int>
+        val origNoteLengths: Map<Pair<Int, Int>, Int>,
+        val origMutedNotes: Set<Pair<Int, Int>>
     )
     private var candClipDragMode = ClipDragMode.NONE
     private var activeClipDragMode = ClipDragMode.NONE
@@ -138,6 +139,11 @@ class ArrangementView @JvmOverloads constructor(
         strokeWidth = 3f
     }
     private val noteMiniPaint = Paint().apply { color = Color.parseColor("#FFFFFF"); strokeWidth = 3f }
+    private val muteBadgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#F87171")
+        textSize = 18f
+        isFakeBoldText = true
+    }
     private val playheadPaint = Paint().apply { color = Color.parseColor("#EF4444"); strokeWidth = 4f }
     private val dimOutsidePaint = Paint().apply { color = Color.argb(95, 0, 0, 0) }
     private val rangeSpanPaint = Paint().apply { color = Color.argb(55, 56, 189, 248) }
@@ -281,32 +287,37 @@ class ArrangementView @JvmOverloads constructor(
 
         override fun onLongPress(e: MotionEvent) {
             if (isTwoFingerPanning || activeClipDragMode != ClipDragMode.NONE || headerTouchActive || touchMovedPastSlop || e.y < headerH) return
-            multiTapDetector.cancel()
-            val trackPos = trackAtY(e.y)
-            if (trackPos !in tracks.indices) return
-            val step = stepAtX(e.x)
-            val existing = findClipAt(trackPos, step)
-            selectedPos = trackPos
-            if (existing != null) {
-                selectedClipIds.add(existing.id)
-                selectedClipId = existing.id
-                val splitStep = if (useSnap) {
-                    val gridSnapped = Math.round(step.toFloat() / gridStepSize) * gridStepSize
-                    if (gridSnapped > existing.startStep && gridSnapped < existing.startStep + existing.lengthSteps) {
-                        gridSnapped
-                    } else {
-                        val beatSnapped = Math.round(step.toFloat() / 4f) * 4
-                        if (beatSnapped > existing.startStep && beatSnapped < existing.startStep + existing.lengthSteps) beatSnapped else step
-                    }
-                } else step
-                onClipLongPressed?.invoke(trackPos, existing, e.x, e.y, splitStep)
-            } else {
-                val snapped = if (useSnap) (step / gridStepSize) * gridStepSize else step
-                onEmptyLongPressed?.invoke(trackPos, snapped, e.x, e.y)
-            }
-            invalidate()
+            openContextMenuAt(e.x, e.y)
         }
     })
+
+    private fun openContextMenuAt(x: Float, y: Float) {
+        if (y < headerH) return
+        multiTapDetector.cancel()
+        val trackPos = trackAtY(y)
+        if (trackPos !in tracks.indices) return
+        val step = stepAtX(x)
+        val existing = findClipAt(trackPos, step)
+        selectedPos = trackPos
+        if (existing != null) {
+            selectedClipIds.add(existing.id)
+            selectedClipId = existing.id
+            val splitStep = if (useSnap) {
+                val gridSnapped = Math.round(step.toFloat() / gridStepSize) * gridStepSize
+                if (gridSnapped > existing.startStep && gridSnapped < existing.startStep + existing.lengthSteps) {
+                    gridSnapped
+                } else {
+                    val beatSnapped = Math.round(step.toFloat() / 4f) * 4
+                    if (beatSnapped > existing.startStep && beatSnapped < existing.startStep + existing.lengthSteps) beatSnapped else step
+                }
+            } else step
+            onClipLongPressed?.invoke(trackPos, existing, x, y, splitStep)
+        } else {
+            val snapped = if (useSnap) (step / gridStepSize) * gridStepSize else step
+            onEmptyLongPressed?.invoke(trackPos, snapped, x, y)
+        }
+        invalidate()
+    }
 
     private fun trackAtY(y: Float): Int = ((y - headerH + scrollY) / rowHeightPx).toInt()
     private fun stepAtX(x: Float): Int = (((x + scrollX) / (barWidthPx / 16f)).toInt()).coerceAtLeast(0)
@@ -360,7 +371,12 @@ class ArrangementView @JvmOverloads constructor(
 
                 clipRect.set(left, top + 6f, right, bottom - 6f)
                 val isSelClip = clip.id in selectedClipIds || clip.id == selectedClipId
-                clipPaint.color = Color.argb(if (isSelClip) 215 else 135, Color.red(baseColor), Color.green(baseColor), Color.blue(baseColor))
+                if (clip.muted) {
+                    val slate = Color.parseColor("#475569")
+                    clipPaint.color = Color.argb(if (isSelClip) 150 else 95, Color.red(slate), Color.green(slate), Color.blue(slate))
+                } else {
+                    clipPaint.color = Color.argb(if (isSelClip) 215 else 135, Color.red(baseColor), Color.green(baseColor), Color.blue(baseColor))
+                }
                 canvas.drawRoundRect(clipRect, 10f, 10f, clipPaint)
                 if (isSelClip) {
                     clipBorderPaint.color = if (clip.id == selectedClipId) Color.WHITE else Color.parseColor("#F59E0B")
@@ -374,9 +390,15 @@ class ArrangementView @JvmOverloads constructor(
                     val nx = clipRect.left + 6f + (relStep.toFloat() / clip.lengthSteps.coerceAtLeast(1)) * (clipRect.width() - 12f)
                     val ny = clipRect.bottom - 8f - (((note - 36).coerceIn(0, 60)) / 60f) * (clipRect.height() - 16f)
                     val maxLen = (clip.lengthSteps - relStep).coerceAtLeast(1)
-                    val lenSteps = (clip.noteLengths[Pair(relStep, note)] ?: 1).coerceIn(1, maxLen)
+                    val pair = Pair(relStep, note)
+                    val lenSteps = (clip.noteLengths[pair] ?: 1).coerceIn(1, maxLen)
                     val noteW = ((lenSteps.toFloat() / clip.lengthSteps.coerceAtLeast(1)) * (clipRect.width() - 12f)).coerceAtLeast(stepW * 0.65f)
+                    noteMiniPaint.alpha = if (clip.muted || pair in clip.mutedNotes) 95 else 255
                     canvas.drawLine(nx, ny, (nx + noteW).coerceAtMost(clipRect.right - 4f), ny, noteMiniPaint)
+                }
+                noteMiniPaint.alpha = 255
+                if (clip.muted && clipRect.width() >= 44f) {
+                    canvas.drawText("MUTE", clipRect.left + 10f, clipRect.top + 22f, muteBadgePaint)
                 }
             }
         }
@@ -498,6 +520,10 @@ class ArrangementView @JvmOverloads constructor(
         val stepW = barWidthPx / 16f
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                if ((event.buttonState and MotionEvent.BUTTON_SECONDARY) != 0) {
+                    openContextMenuAt(event.x, event.y)
+                    return true
+                }
                 activeClipDragMode = ClipDragMode.NONE
                 candClipDragMode = ClipDragMode.NONE
                 candDragClip = null
@@ -625,7 +651,8 @@ class ArrangementView @JvmOverloads constructor(
                                 origStart = cl.startStep,
                                 origLen = cl.lengthSteps,
                                 origNotes = cl.notes.toSet(),
-                                origNoteLengths = cl.noteLengths.toMap()
+                                origNoteLengths = cl.noteLengths.toMap(),
+                                origMutedNotes = cl.mutedNotes.toSet()
                             )
                         }
                         parent?.requestDisallowInterceptTouchEvent(true)
@@ -650,11 +677,13 @@ class ArrangementView @JvmOverloads constructor(
                                     s.clip.lengthSteps = newLen
                                     s.clip.notes.clear()
                                     s.clip.noteLengths.clear()
+                                    s.clip.mutedNotes.clear()
                                     for (k in s.origNotes) {
                                         if (k.first in 0 until newLen) {
                                             s.clip.notes.add(k)
                                             val origLen = (s.origNoteLengths[k] ?: 1).coerceAtLeast(1)
                                             s.clip.noteLengths[k] = origLen.coerceAtMost((newLen - k.first).coerceAtLeast(1))
+                                            if (k in s.origMutedNotes) s.clip.mutedNotes.add(k)
                                         }
                                     }
                                 }
@@ -669,6 +698,7 @@ class ArrangementView @JvmOverloads constructor(
                                     s.clip.lengthSteps = newLen
                                     s.clip.notes.clear()
                                     s.clip.noteLengths.clear()
+                                    s.clip.mutedNotes.clear()
                                     for (k in s.origNotes) {
                                         val nr = k.first + shiftRel
                                         if (nr in 0 until newLen) {
@@ -676,6 +706,7 @@ class ArrangementView @JvmOverloads constructor(
                                             s.clip.notes.add(nk)
                                             val origLen = (s.origNoteLengths[k] ?: 1).coerceAtLeast(1)
                                             s.clip.noteLengths[nk] = origLen.coerceAtMost((newLen - nr).coerceAtLeast(1))
+                                            if (k in s.origMutedNotes) s.clip.mutedNotes.add(nk)
                                         }
                                     }
                                 }

@@ -238,11 +238,14 @@ object ProjectManager {
                 cj.put("id", clip.id)
                 cj.put("start", clip.startStep)
                 cj.put("len", clip.lengthSteps)
+                if (clip.muted) cj.put("muted", true)
                 val cnArr = JSONArray()
                 for ((step, note) in clip.notes) {
+                    val key = Pair(step, note)
                     val nj = JSONObject().put("s", step).put("n", note)
-                    val len = clip.noteLengths[Pair(step, note)] ?: 1
+                    val len = clip.noteLengths[key] ?: 1
                     if (len > 1) nj.put("l", len)
+                    if (key in clip.mutedNotes) nj.put("m", true)
                     cnArr.put(nj)
                 }
                 cj.put("notes", cnArr)
@@ -354,6 +357,7 @@ object ProjectManager {
                         val cj = cArr.getJSONObject(c)
                         val clipNotes = mutableSetOf<Pair<Int, Int>>()
                         val clipLens = mutableMapOf<Pair<Int, Int>, Int>()
+                        val clipMutedNotes = mutableSetOf<Pair<Int, Int>>()
                         val cnArr = cj.optJSONArray("notes") ?: JSONArray()
                         for (j in 0 until cnArr.length()) {
                             val nj = cnArr.getJSONObject(j)
@@ -361,8 +365,19 @@ object ProjectManager {
                             clipNotes.add(key)
                             val len = nj.optInt("l", 1)
                             if (len > 1) clipLens[key] = len
+                            if (nj.optBoolean("m", false)) clipMutedNotes.add(key)
                         }
-                        clips.add(DawClip(cj.optLong("id", System.nanoTime()), cj.getInt("start"), cj.getInt("len"), clipNotes, clipLens))
+                        clips.add(
+                            DawClip(
+                                cj.optLong("id", System.nanoTime()),
+                                cj.getInt("start"),
+                                cj.getInt("len"),
+                                clipNotes,
+                                clipLens,
+                                cj.optBoolean("muted", false),
+                                clipMutedNotes
+                            )
+                        )
                     }
                 } else {
                     val notes = mutableSetOf<Pair<Int, Int>>()
@@ -863,12 +878,15 @@ object ProjectManager {
             val ch = chIdx % 16
             val evs = mutableListOf<Triple<Int, Int, Int>>() // (tick, status, note)
             for (clip in t.clips) {
+                if (clip.muted) continue
                 for ((relStep, note) in clip.notes) {
                     if (relStep !in 0 until clip.lengthSteps) continue
+                    val pair = Pair(relStep, note)
+                    if (pair in clip.mutedNotes) continue
                     val absStep = clip.startStep + relStep
                     if (absStep in startStep until endStep) {
                         val maxLen = (clip.lengthSteps - relStep).coerceAtLeast(1)
-                        val lenSteps = (clip.noteLengths[Pair(relStep, note)] ?: 1).coerceIn(1, maxLen)
+                        val lenSteps = (clip.noteLengths[pair] ?: 1).coerceIn(1, maxLen)
                         val tickOn = (absStep - startStep) * ticksPerStep
                         val tickOff = tickOn + (lenSteps * ticksPerStep - 12).coerceAtLeast(24)
                         evs.add(Triple(tickOn, 0x90 or ch, note.coerceIn(0, 127)))

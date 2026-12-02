@@ -172,6 +172,11 @@ class PianoRollView @JvmOverloads constructor(
     private val keyLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 18f }
     private val noteActivePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#38BDF8") }
     private val noteDimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#475569") }
+    private val noteMutedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#334155") }
+    private val noteMutedStrikePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#94A3B8")
+        strokeWidth = 2f
+    }
     private val noteSelBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#F59E0B")
         style = Paint.Style.STROKE
@@ -187,7 +192,8 @@ class PianoRollView @JvmOverloads constructor(
     private data class DragNoteSnapshot(
         val clip: DawClip,
         val origKey: Pair<Int, Int>,
-        val origLen: Int
+        val origLen: Int,
+        val origMuted: Boolean
     )
     private var candidateDragMode = DragMode.NONE
     private var activeDragMode = DragMode.NONE
@@ -308,6 +314,7 @@ class PianoRollView @JvmOverloads constructor(
             for (k in toRemove) {
                 clip.notes.remove(k)
                 clip.noteLengths.remove(k)
+                clip.mutedNotes.remove(k)
             }
         }
         selectedNotes.clear()
@@ -503,10 +510,16 @@ class PianoRollView @JvmOverloads constructor(
                 // Draw all clips in the whole track: selected clip bright, other clips dimmed
                 for (clip in t.clips) {
                     val isSel = clip.id == selectedClipId
-                    val paint = if (isSel) noteActivePaint else noteDimPaint
                     for ((relStep, note) in clip.notes) {
                         val globalStep = clip.startStep + relStep
-                        val lenSteps = (clip.noteLengths[Pair(relStep, note)] ?: 1).coerceAtLeast(1)
+                        val key = Pair(relStep, note)
+                        val isMutedNote = clip.muted || key in clip.mutedNotes
+                        val paint = when {
+                            isMutedNote -> noteMutedPaint
+                            isSel -> noteActivePaint
+                            else -> noteDimPaint
+                        }
+                        val lenSteps = (clip.noteLengths[key] ?: 1).coerceAtLeast(1)
                         val r = maxMidi - note
                         if (r in 0 until totalRows) {
                             val left = gridLeft + globalStep * cellW - scrollX + 1.5f
@@ -517,13 +530,18 @@ class PianoRollView @JvmOverloads constructor(
                             if (right < gridLeft || left > w || bottom < headerH || top > h) continue
                             val drawLeft = left.coerceAtLeast(gridLeft)
                             canvas.drawRoundRect(drawLeft, top, right, bottom, 4f, 4f, paint)
-                            val isSelNote = Pair(clip.id, Pair(relStep, note)) in selectedNotes
+                            if (isMutedNote) {
+                                val midY = (top + bottom) * 0.5f
+                                canvas.drawLine(drawLeft + 3f, midY, (right - 3f).coerceAtLeast(drawLeft + 3f), midY, noteMutedStrikePaint)
+                            }
+                            val isSelNote = Pair(clip.id, key) in selectedNotes
                             if (isSelNote) {
                                 canvas.drawRoundRect(drawLeft, top, right, bottom, 4f, 4f, noteSelBorderPaint)
                                 canvas.drawRoundRect(drawLeft + 1f, top + 4f, (drawLeft + 6f).coerceAtMost(right), bottom - 4f, 2f, 2f, resizeHandlePaint)
                                 canvas.drawRoundRect((right - 6f).coerceAtLeast(drawLeft), top + 4f, right - 1f, bottom - 4f, 2f, 2f, resizeHandlePaint)
                             }
                             if (isSel && cellW >= 18f && drawLeft + 24f <= right) {
+                                noteTextPaint.color = if (isMutedNote) Color.parseColor("#CBD5E1") else Color.parseColor("#0B0E14")
                                 canvas.drawText(noteName(note), (drawLeft + right) / 2f, top + cellH * 0.62f, noteTextPaint)
                             }
                         }
@@ -830,6 +848,7 @@ class PianoRollView @JvmOverloads constructor(
             onBeforeTouchMutate?.invoke()
             clip.notes.remove(key)
             clip.noteLengths.remove(key)
+            clip.mutedNotes.remove(key)
             selectedNotes.remove(noteId)
             onGridChanged?.invoke()
         } else {
@@ -846,18 +865,7 @@ class PianoRollView @JvmOverloads constructor(
 
         override fun onLongPress(e: MotionEvent) {
             if (automationMode || activeDragMode != DragMode.NONE || headerTouchActive || touchMovedPastSlop || e.y < headerH) return
-            multiTapDetector.cancel()
-            val hit = findNoteHitWithEdge(e.x, e.y)
-            if (hit != null) {
-                val (clip, key, _) = hit
-                selectedClipId = clip.id
-                selectedNotes.add(Pair(clip.id, key))
-                onClipSelectionChanged?.invoke(clip)
-                invalidate()
-            }
-            val cellW = cellWidthPx()
-            val tappedStep = ((((e.x - keyRulerWidth).coerceAtLeast(0f)) + scrollX) / cellW).toInt().coerceAtLeast(0)
-            onLongTapMenuRequested?.invoke(e.x, e.y, if (useSnap) (tappedStep / gridSteps) * gridSteps else tappedStep)
+            openNotesContextMenuAt(e.x, e.y)
         }
 
         override fun onScroll(e1: MotionEvent?, e2: MotionEvent, distanceX: Float, distanceY: Float): Boolean {
@@ -872,6 +880,22 @@ class PianoRollView @JvmOverloads constructor(
             return true
         }
     })
+
+    private fun openNotesContextMenuAt(x: Float, y: Float) {
+        if (automationMode || y < headerH) return
+        multiTapDetector.cancel()
+        val hit = findNoteHitWithEdge(x, y)
+        if (hit != null) {
+            val (clip, key, _) = hit
+            selectedClipId = clip.id
+            selectedNotes.add(Pair(clip.id, key))
+            onClipSelectionChanged?.invoke(clip)
+            invalidate()
+        }
+        val cellW = cellWidthPx()
+        val tappedStep = ((((x - keyRulerWidth).coerceAtLeast(0f)) + scrollX) / cellW).toInt().coerceAtLeast(0)
+        onLongTapMenuRequested?.invoke(x, y, if (useSnap) (tappedStep / gridSteps) * gridSteps else tappedStep)
+    }
 
     private fun handleTimerTouchEvent(event: MotionEvent, gridLeft: Float, cellW: Float): Boolean {
         when (event.actionMasked) {
@@ -979,6 +1003,10 @@ class PianoRollView @JvmOverloads constructor(
             val cellH = rowHeightPx()
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    if ((event.buttonState and MotionEvent.BUTTON_SECONDARY) != 0) {
+                        openNotesContextMenuAt(event.x, event.y)
+                        return true
+                    }
                     isTwoFingerPanning = false
                     activeDragMode = DragMode.NONE
                     candidateDragMode = DragMode.NONE
@@ -1063,7 +1091,7 @@ class PianoRollView @JvmOverloads constructor(
                                 selectedNotes.add(clickedId)
                             }
                             val items = getSelectedNoteItems()
-                            dragSnapshots = items.map { DragNoteSnapshot(it.first, it.second, it.third) }
+                            dragSnapshots = items.map { DragNoteSnapshot(it.first, it.second, it.third, it.second in it.first.mutedNotes) }
                             currentActiveKeys = items.map { it.first to it.second }.toMutableList()
                             parent?.requestDisallowInterceptTouchEvent(true)
                         }
@@ -1089,6 +1117,7 @@ class PianoRollView @JvmOverloads constructor(
                             for ((clip, curKey) in currentActiveKeys) {
                                 clip.notes.remove(curKey)
                                 clip.noteLengths.remove(curKey)
+                                clip.mutedNotes.remove(curKey)
                             }
                             val nextActive = mutableListOf<Pair<DawClip, Pair<Int, Int>>>()
                             selectedNotes.clear()
@@ -1099,6 +1128,7 @@ class PianoRollView @JvmOverloads constructor(
                                 val nk = Pair(newRel, snap.origKey.second)
                                 snap.clip.notes.add(nk)
                                 snap.clip.noteLengths[nk] = newLen
+                                if (snap.origMuted) snap.clip.mutedNotes.add(nk)
                                 nextActive.add(snap.clip to nk)
                                 selectedNotes.add(Pair(snap.clip.id, nk))
                             }
@@ -1123,6 +1153,7 @@ class PianoRollView @JvmOverloads constructor(
                             for ((clip, curKey) in currentActiveKeys) {
                                 clip.notes.remove(curKey)
                                 clip.noteLengths.remove(curKey)
+                                clip.mutedNotes.remove(curKey)
                             }
                             val nextActive = mutableListOf<Pair<DawClip, Pair<Int, Int>>>()
                             selectedNotes.clear()
@@ -1132,6 +1163,7 @@ class PianoRollView @JvmOverloads constructor(
                                 val nk = Pair(newRel, newNote)
                                 snap.clip.notes.add(nk)
                                 snap.clip.noteLengths[nk] = snap.origLen
+                                if (snap.origMuted) snap.clip.mutedNotes.add(nk)
                                 val neededLen = ((newRel + snap.origLen + 15) / 16) * 16
                                 if (neededLen > snap.clip.lengthSteps) snap.clip.lengthSteps = neededLen
                                 nextActive.add(snap.clip to nk)
