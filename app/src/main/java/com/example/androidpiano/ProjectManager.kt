@@ -14,14 +14,19 @@ import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-enum class ExportFormat(val label: String, val ext: String, val bitDepth: Int = 16) {
-    WAV_16("WAV (16-bit PCM)", "wav", 16),
-    WAV_24("WAV (24-bit PCM)", "wav", 24),
-    WAV_32F("WAV (32-bit Float)", "wav", 32),
-    M4A_AAC("M4A (AAC 256kbps)", "m4a", 16),
-    FLAC("FLAC (Lossless 16-bit)", "flac", 16),
-    AIFF_16("AIFF (16-bit PCM)", "aiff", 16),
-    MIDI("MIDI (.mid Standard)", "mid", 16)
+enum class ExportFormat(
+    val label: String,
+    val ext: String,
+    val bitDepth: Int = 16,
+    val mimeType: String = "audio/wav"
+) {
+    WAV_16("WAV (16-bit PCM)", "wav", 16, "audio/wav"),
+    WAV_24("WAV (24-bit PCM)", "wav", 24, "audio/wav"),
+    WAV_32F("WAV (32-bit Float)", "wav", 32, "audio/wav"),
+    M4A_AAC("M4A (AAC 256kbps)", "m4a", 16, "audio/mp4"),
+    FLAC("FLAC (Lossless 16-bit)", "flac", 16, "audio/flac"),
+    AIFF_16("AIFF (16-bit PCM)", "aiff", 16, "audio/aiff"),
+    MIDI("MIDI (.mid Standard)", "mid", 16, "audio/midi")
 }
 
 object ProjectManager {
@@ -516,9 +521,26 @@ object ProjectManager {
     ): File {
         val safeName = fileName.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "DoveMix" }
         val outFile = File(getExportsDir(context), "$safeName.${format.ext}")
+        return exportAudioToFile(
+            outFile, bpm, sampleRate, format, startStep, endStep, isolatedTrackEngineIdx, tracksForMidi
+        )
+    }
 
+    fun exportAudioToFile(
+        outFile: File,
+        bpm: Float,
+        sampleRate: Int,
+        format: ExportFormat,
+        startStep: Int,
+        endStep: Int,
+        isolatedTrackEngineIdx: Int,
+        tracksForMidi: List<DawTrackState>,
+        onProgress: ((Int, String) -> Unit)? = null
+    ): File {
         if (format == ExportFormat.MIDI) {
+            onProgress?.invoke(30, "Writing MIDI events...")
             writeMidiFile(outFile, bpm, startStep, endStep, isolatedTrackEngineIdx, tracksForMidi)
+            onProgress?.invoke(90, "Finalizing MIDI file...")
             return outFile
         }
 
@@ -530,8 +552,10 @@ object ProjectManager {
         val totalFrames = (seconds * sampleRate).toInt().coerceAtLeast(sampleRate / 4)
         val stereoFloats = FloatArray(totalFrames * 2)
 
+        onProgress?.invoke(5, "Rendering audio silently...")
         AudioEngine.nativeRenderOfflineEx(stereoFloats, totalFrames, sampleRate, startBeat, isolatedTrackEngineIdx)
 
+        onProgress?.invoke(75, "Encoding ${format.label}...")
         when (format) {
             ExportFormat.WAV_16, ExportFormat.WAV_24, ExportFormat.WAV_32F ->
                 writeWavFile(outFile, stereoFloats, totalFrames, sampleRate, format.bitDepth)
@@ -543,6 +567,7 @@ object ProjectManager {
                 writeM4aAacFile(outFile, stereoFloats, totalFrames, sampleRate)
             ExportFormat.MIDI -> {}
         }
+        onProgress?.invoke(90, "Writing exported file...")
         return outFile
     }
 

@@ -81,6 +81,7 @@ object AudioEngine {
     external fun nativeGetSampleRate(): Int
     external fun nativeGetFramesPerBurst(): Int
     external fun nativeGetActiveVoices(): Int
+    external fun nativeGetExportProgress(): Int
     external fun nativeRenderOffline(outStereo: FloatArray, numFrames: Int, sampleRate: Int)
     external fun nativeRenderOfflineEx(
         outStereo: FloatArray,

@@ -117,6 +117,7 @@ public:
 
     int getSampleRate() const { return mSampleRate; }
     int getFramesPerBurst() const { return mFramesPerBurst; }
+    int getExportProgress() const { return mExportProgressPct.load(std::memory_order_relaxed); }
     void renderOffline(float* outInterleaved, int32_t totalFrames, int targetSampleRate,
                        double startBeat = 0.0, int isolatedTrackIdx = -1);
 
@@ -158,6 +159,9 @@ private:
     std::atomic<float> mBpm{120.0f};
     std::atomic<double> mPlayheadBeat{0.0};
     std::atomic<bool> mSeekClearVoices{false};
+    std::atomic<bool> mOfflineRendering{false};
+    std::atomic<bool> mInLiveCallback{false};
+    std::atomic<int> mExportProgressPct{0};
     double mLoopStart = 0.0;
     double mLoopEnd = 16.0;
     int mLastMetronomeBeat = -1;

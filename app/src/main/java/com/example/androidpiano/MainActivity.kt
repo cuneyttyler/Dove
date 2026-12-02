@@ -3,7 +3,9 @@ package com.example.androidpiano
 import android.Manifest
 import android.app.AlertDialog
 import android.content.ClipData
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -22,6 +24,7 @@ import android.widget.HorizontalScrollView
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.PopupMenu
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Spinner
@@ -186,6 +189,28 @@ class MainActivity : AppCompatActivity() {
                     if (instrumentScroll.visibility == View.VISIBLE) rebuildInstrumentPanel()
                 }
             }
+        }
+    }
+
+    private data class PendingExportSpec(
+        val fileName: String,
+        val sampleRate: Int,
+        val format: ExportFormat,
+        val startStep: Int,
+        val endStep: Int,
+        val isolatedTrackIdx: Int,
+        val tracksSnapshot: List<DawTrackState>
+    )
+    private var pendingExportSpec: PendingExportSpec? = null
+
+    private val exportFilePicker = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { res ->
+        val uri = res.data?.data
+        val spec = pendingExportSpec
+        pendingExportSpec = null
+        if (res.resultCode == RESULT_OK && uri != null && spec != null) {
+            startExportWithProgress(uri, spec)
         }
     }
 
@@ -1478,7 +1503,7 @@ class MainActivity : AppCompatActivity() {
             AlertDialog.Builder(this)
                 .setTitle("Export Mix / Stems / MIDI")
                 .setView(scroll)
-                .setPositiveButton("Export") { _, _ ->
+                .setPositiveButton("Browse & Save...") { _, _ ->
                     val sr = srValues[srSpin.selectedItemPosition]
                     val fmt = formats[fmtSpin.selectedItemPosition]
                     val isoIdx = trackIndices[trackSpin.selectedItemPosition]
@@ -1494,20 +1519,156 @@ class MainActivity : AppCompatActivity() {
                             ((sb - 1) * 16) to ((eb - 1) * 16)
                         }
                     }
-                    val outName = nameInput.text.toString()
-                    val snapshotTracks = tracks.toList()
-                    Toast.makeText(this, "Exporting ${fmt.label}...", Toast.LENGTH_SHORT).show()
-                    thread {
-                        val outFile = ProjectManager.exportAudio(
-                            this, outName, bpm, sr, fmt, expStartStep, expEndStep, isoIdx, snapshotTracks
-                        )
-                        runOnUiThread {
-                            Toast.makeText(this, "Exported to:\n${outFile.absolutePath}", Toast.LENGTH_LONG).show()
-                        }
+                    val safeName = nameInput.text.toString()
+                        .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                        .ifBlank { "DoveMix" }
+                        .removeSuffix(".${fmt.ext}")
+                    pendingExportSpec = PendingExportSpec(
+                        fileName = safeName,
+                        sampleRate = sr,
+                        format = fmt,
+                        startStep = expStartStep,
+                        endStep = expEndStep,
+                        isolatedTrackIdx = isoIdx,
+                        tracksSnapshot = tracks.toList()
+                    )
+                    val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = fmt.mimeType
+                        putExtra(Intent.EXTRA_TITLE, "$safeName.${fmt.ext}")
                     }
+                    exportFilePicker.launch(intent)
                 }
                 .setNegativeButton("Cancel", null)
         )
+    }
+
+    private fun startExportWithProgress(destUri: Uri, spec: PendingExportSpec) {
+        if (isPlaying) {
+            isPlaying = false
+            arrangementView.followPlayhead = false
+            pianoRoll.followPlayhead = false
+            AudioEngine.nativeSetPlaying(false)
+            findViewById<ImageButton>(R.id.btnPlay).setImageResource(R.drawable.ic_play)
+        }
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(44, 28, 44, 24)
+        }
+        val statusLbl = TextView(this).apply {
+            text = "Preparing ${spec.format.label}..."
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            setPadding(0, 0, 0, 14)
+        }
+        val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            isIndeterminate = false
+        }
+        val pctLbl = TextView(this).apply {
+            text = "0%"
+            textSize = 12f
+            setTextColor(Color.parseColor("#38BDF8"))
+            setPadding(0, 10, 0, 0)
+        }
+        box.addView(statusLbl)
+        box.addView(bar)
+        box.addView(pctLbl)
+
+        val dlg = showThemedDialog(
+            AlertDialog.Builder(this)
+                .setTitle("Exporting ${spec.fileName}.${spec.format.ext}")
+                .setView(box)
+        )
+        dlg.setCancelable(false)
+        dlg.setCanceledOnTouchOutside(false)
+
+        var exportDone = false
+        var stageOverride = false
+        val poller = object : Runnable {
+            override fun run() {
+                if (exportDone) return
+                if (!stageOverride && spec.format != ExportFormat.MIDI) {
+                    val p = AudioEngine.nativeGetExportProgress().coerceIn(0, 70)
+                    bar.progress = p
+                    pctLbl.text = "$p%"
+                    statusLbl.text = "Rendering audio silently... $p%"
+                }
+                uiHandler.postDelayed(this, 80)
+            }
+        }
+        uiHandler.post(poller)
+
+        thread {
+            val tmpFile = File(cacheDir, "dove_export_${System.currentTimeMillis()}.${spec.format.ext}")
+            var errMsg: String? = null
+            try {
+                ProjectManager.exportAudioToFile(
+                    outFile = tmpFile,
+                    bpm = bpm,
+                    sampleRate = spec.sampleRate,
+                    format = spec.format,
+                    startStep = spec.startStep,
+                    endStep = spec.endStep,
+                    isolatedTrackEngineIdx = spec.isolatedTrackIdx,
+                    tracksForMidi = spec.tracksSnapshot
+                ) { pct, msg ->
+                    if (pct >= 72) stageOverride = true
+                    runOnUiThread {
+                        if (!exportDone) {
+                            bar.progress = pct.coerceIn(0, 100)
+                            pctLbl.text = "${bar.progress}%"
+                            statusLbl.text = msg
+                        }
+                    }
+                }
+
+                runOnUiThread {
+                    if (!exportDone) {
+                        bar.progress = 95
+                        pctLbl.text = "95%"
+                        statusLbl.text = "Saving to chosen folder..."
+                    }
+                }
+                contentResolver.openOutputStream(destUri)?.use { out ->
+                    tmpFile.inputStream().use { inp -> inp.copyTo(out) }
+                } ?: throw IllegalStateException("Could not open destination file")
+            } catch (ex: Exception) {
+                errMsg = ex.message ?: "Export failed"
+            } finally {
+                tmpFile.delete()
+            }
+
+            runOnUiThread {
+                exportDone = true
+                uiHandler.removeCallbacks(poller)
+                // Restore track mixer/synth values in case song automation ran during offline render
+                AudioEngine.nativeSetMasterVolume(masterVolume)
+                AudioEngine.nativeSetMasterPan(masterPan)
+                for (t in tracks) {
+                    AudioEngine.nativeSetTrackVolume(t.index, t.volume)
+                    AudioEngine.nativeSetTrackPan(t.index, t.pan)
+                    if (t.catalogItem.engineType == DawEngineType.POLYSYNTH) {
+                        SynthPresets.syncSynthToEngine(t)
+                    }
+                }
+                if (errMsg == null) {
+                    bar.progress = 100
+                    pctLbl.text = "100%"
+                    statusLbl.text = "Export complete!"
+                }
+                if (dlg.isShowing) dlg.dismiss()
+                if (errMsg == null) {
+                    val disp = androidx.documentfile.provider.DocumentFile.fromSingleUri(this, destUri)?.name
+                        ?: "${spec.fileName}.${spec.format.ext}"
+                    Toast.makeText(this, "Exported: $disp", Toast.LENGTH_LONG).show()
+                } else {
+                    Toast.makeText(this, "Export failed: $errMsg", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
     }
 
     private fun findPianoInsFile(): File? {

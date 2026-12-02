@@ -1,6 +1,7 @@
 #include "DoveEngine.h"
 #include <algorithm>
 #include <cmath>
+#include <thread>
 #include <android/log.h>
 
 #define LOG_TAG "DoveEngine"
@@ -297,15 +298,30 @@ void DoveEngine::evaluateAutomation(int trackIdx, double beat) {
 }
 
 oboe::DataCallbackResult DoveEngine::onAudioReady(
-    oboe::AudioStream* /*audioStream*/,
+    oboe::AudioStream* audioStream,
     void* audioData,
     int32_t numFrames) {
+
+    const bool isLiveStream = (audioStream != nullptr);
+    if (isLiveStream) {
+        mInLiveCallback.store(true, std::memory_order_release);
+        if (mOfflineRendering.load(std::memory_order_acquire)) {
+            auto* out = static_cast<float*>(audioData);
+            std::fill(out, out + static_cast<size_t>(numFrames) * 2, 0.0f);
+            mInLiveCallback.store(false, std::memory_order_release);
+            return oboe::DataCallbackResult::Continue;
+        }
+    }
 
     int32_t frames = std::min(numFrames, static_cast<int32_t>(kMaxFramesPerBlock));
     if (mSeekClearVoices.exchange(false, std::memory_order_acquire)) {
         silenceAllVoices();
     }
-    processLiveMidi();
+    if (!isLiveStream) {
+        // Skip live MIDI input injection during offline export
+    } else {
+        processLiveMidi();
+    }
 
     std::fill(mMasterL.begin(), mMasterL.begin() + frames, 0.0f);
     std::fill(mMasterR.begin(), mMasterR.begin() + frames, 0.0f);
@@ -418,6 +434,9 @@ oboe::DataCallbackResult DoveEngine::onAudioReady(
         out[i * 2 + 1] = softLimit(mMasterR[i] * mGainR);
     }
 
+    if (isLiveStream) {
+        mInLiveCallback.store(false, std::memory_order_release);
+    }
     return oboe::DataCallbackResult::Continue;
 }
 
@@ -428,6 +447,13 @@ void DoveEngine::onErrorAfterClose(oboe::AudioStream* /*audioStream*/, oboe::Res
 
 void DoveEngine::renderOffline(float* outInterleaved, int32_t totalFrames, int targetSampleRate,
                                double startBeat, int isolatedTrackIdx) {
+    mExportProgressPct.store(0, std::memory_order_relaxed);
+    // Silence live Oboe audio output and wait for any in-flight live callback to finish.
+    mOfflineRendering.store(true, std::memory_order_release);
+    while (mInLiveCallback.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+    }
+
     int savedSr = mSampleRate;
     bool savedPlaying = mPlaying.load(std::memory_order_relaxed);
     bool savedLoop = mLooping.load(std::memory_order_relaxed);
@@ -435,10 +461,7 @@ void DoveEngine::renderOffline(float* outInterleaved, int32_t totalFrames, int t
     double savedBeat = mPlayheadBeat.load(std::memory_order_relaxed);
 
     mSampleRate = targetSampleRate;
-    for (auto& t : mTracks) {
-        t.synth.allNotesOff();
-        t.sampler.allNotesOff();
-    }
+    silenceAllVoices();
     mIsolatedTrack.store(isolatedTrackIdx, std::memory_order_relaxed);
     mMetronome.store(false, std::memory_order_relaxed);
     mMetronomeEnv = 0.0f;
@@ -452,16 +475,17 @@ void DoveEngine::renderOffline(float* outInterleaved, int32_t totalFrames, int t
         int32_t chunk = std::min(block, totalFrames - pos);
         onAudioReady(nullptr, outInterleaved + (pos * 2), chunk);
         pos += chunk;
+        int pct = static_cast<int>((static_cast<int64_t>(pos) * 70LL) / std::max<int32_t>(1, totalFrames));
+        mExportProgressPct.store(pct, std::memory_order_relaxed);
     }
 
-    for (auto& t : mTracks) {
-        t.synth.allNotesOff();
-        t.sampler.allNotesOff();
-    }
+    silenceAllVoices();
     mIsolatedTrack.store(-1, std::memory_order_relaxed);
     mMetronome.store(savedMetro, std::memory_order_relaxed);
     mPlaying.store(savedPlaying, std::memory_order_relaxed);
     mLooping.store(savedLoop, std::memory_order_relaxed);
     mPlayheadBeat.store(savedBeat, std::memory_order_relaxed);
     mSampleRate = savedSr;
+    mExportProgressPct.store(70, std::memory_order_relaxed);
+    mOfflineRendering.store(false, std::memory_order_release);
 }

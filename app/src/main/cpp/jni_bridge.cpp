@@ -258,6 +258,11 @@ Java_com_example_androidpiano_AudioEngine_nativeGetActiveVoices(JNIEnv*, jobject
     return 0;
 }
 
+JNIEXPORT jint JNICALL
+Java_com_example_androidpiano_AudioEngine_nativeGetExportProgress(JNIEnv*, jobject) {
+    return gEngine.getExportProgress();
+}
+
 JNIEXPORT void JNICALL
 Java_com_example_androidpiano_AudioEngine_nativeRenderOffline(
     JNIEnv* env, jobject, jfloatArray outStereo, jint numFrames, jint sampleRate) {
