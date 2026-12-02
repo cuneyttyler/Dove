@@ -18,6 +18,7 @@ import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.GridLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.PopupMenu
@@ -35,6 +36,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.concurrent.thread
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
@@ -49,14 +51,17 @@ class MainActivity : AppCompatActivity() {
     private lateinit var browserColumn: LinearLayout
     private lateinit var instrumentPanel: LinearLayout
     private lateinit var fxPanel: LinearLayout
+    private lateinit var mixerPanel: LinearLayout
     private lateinit var instrumentScroll: ScrollView
     private lateinit var fxScroll: ScrollView
+    private lateinit var mixerScroll: HorizontalScrollView
     private lateinit var midiInputManager: MidiInputManager
 
     private val tracks = mutableListOf<DawTrackState>()
     private var selectedTrackIdx = 0
     private var isMasterSelected = false
     private var masterVolume = 1.0f
+    private var masterPan = 0.0f
     private val masterFxSlots = Array(8) { DawFx.NONE }
     private val masterFxEnabled = BooleanArray(8) { true }
     private val masterFxParams = Array(8) { DawFx.defaultParamArray() }
@@ -81,7 +86,7 @@ class MainActivity : AppCompatActivity() {
     private var isRestoringState = false
     private lateinit var btnUndo: Button
     private lateinit var btnRedo: Button
-    private lateinit var btnBoxSelect: Button
+    private lateinit var btnBoxSelect: ImageButton
     private var boxSelectEnabled = false
 
     private var audioStatus = "Starting..."
@@ -221,8 +226,10 @@ class MainActivity : AppCompatActivity() {
         browserColumn = findViewById(R.id.browserColumn)
         instrumentPanel = findViewById(R.id.instrumentPanel)
         fxPanel = findViewById(R.id.fxPanel)
+        mixerPanel = findViewById(R.id.mixerPanel)
         instrumentScroll = findViewById(R.id.instrumentPanelScroll)
         fxScroll = findViewById(R.id.fxPanelScroll)
+        mixerScroll = findViewById(R.id.mixerPanelScroll)
 
         setupTransportAndMenu()
         setupBrowser()
@@ -725,7 +732,7 @@ class MainActivity : AppCompatActivity() {
             selectedTrackIdx = selectedTrackIdx,
             selectedClipId = selectedClipId,
             masterVolume = masterVolume,
-            masterPan = 0.0f,
+            masterPan = masterPan,
             masterFxSlots = masterFxSlots,
             masterFxEnabled = masterFxEnabled,
             masterFxParams = masterFxParams
@@ -741,7 +748,7 @@ class MainActivity : AppCompatActivity() {
                 selectedTrackIdx = selectedTrackIdx,
                 selectedClipId = selectedClipId,
                 masterVolume = masterVolume,
-                masterPan = 0.0f,
+                masterPan = masterPan,
                 masterFxSlots = masterFxSlots,
                 masterFxEnabled = masterFxEnabled,
                 masterFxParams = masterFxParams
@@ -1012,7 +1019,7 @@ class MainActivity : AppCompatActivity() {
             selectedTrackIdx = selectedTrackIdx,
             selectedClipId = selectedClipId,
             masterVolume = masterVolume,
-            masterPan = 0.0f,
+            masterPan = masterPan,
             masterFxSlots = masterFxSlots,
             masterFxEnabled = masterFxEnabled,
             masterFxParams = masterFxParams
@@ -1136,7 +1143,9 @@ class MainActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.txtBpm).text = "${bpm.toInt()} BPM"
 
         masterVolume = proj.masterVolume
+        masterPan = proj.masterPan.coerceIn(-1f, 1f)
         AudioEngine.nativeSetMasterVolume(masterVolume)
+        AudioEngine.nativeSetMasterPan(masterPan)
         for (sl in 0 until 8) {
             masterFxSlots[sl] = DawFx.NONE
             masterFxEnabled[sl] = true
@@ -1242,7 +1251,7 @@ class MainActivity : AppCompatActivity() {
             selectedTrackIdx = selectedTrackIdx,
             selectedClipId = selectedClipId,
             masterVolume = masterVolume,
-            masterPan = 0.0f,
+            masterPan = masterPan,
             masterFxSlots = masterFxSlots,
             masterFxEnabled = masterFxEnabled,
             masterFxParams = masterFxParams
@@ -1323,6 +1332,8 @@ class MainActivity : AppCompatActivity() {
 
         addSection("Browser, Mixer, Synth VST & FX", listOf(
             "Tap + or drag an Instrument/FX from the left Browser onto tracks (or MASTER BUS for master FX).",
+            "Open the Mixer tab next to Track FX for a horizontal mixing console with dB faders, Pan sliders, Mute/Solo, and FX shortcuts.",
+            "In Mixer view, tap any track or Master dB volume readout or Pan value to type an exact value in a pop-up.",
             "Drag the ☰ icon at the top-left corner of a track card to reorder tracks.",
             "Drag knobs or track sliders to adjust values; long-tap a knob or slider (without moving) to assign Modulation or Automation.",
             "PolySynth Oscillators, LFO 1/2, and FX slots support individual ON/OFF toggles, plus Amount & 4 .. 1/32 sync rates.",
@@ -1808,11 +1819,14 @@ class MainActivity : AppCompatActivity() {
             boxSelectEnabled = !boxSelectEnabled
             arrangementView.boxSelectMode = boxSelectEnabled
             pianoRoll.boxSelectMode = boxSelectEnabled
-            btnBoxSelect.backgroundTintList = android.content.res.ColorStateList.valueOf(
+            btnBoxSelect.setBackgroundColor(
                 Color.parseColor(if (boxSelectEnabled) "#0284C7" else "#1E293B")
             )
-            btnBoxSelect.setTextColor(Color.parseColor(if (boxSelectEnabled) "#FFFFFF" else "#94A3B8"))
+            btnBoxSelect.setColorFilter(
+                Color.parseColor(if (boxSelectEnabled) "#FFFFFF" else "#CBD5E1")
+            )
         }
+        btnBoxSelect.setColorFilter(Color.parseColor("#CBD5E1"))
         updateUndoRedoUi()
     }
 
@@ -2405,6 +2419,7 @@ class MainActivity : AppCompatActivity() {
         val tabSeq = findViewById<Button>(R.id.tabSequencer)
         val tabInst = findViewById<Button>(R.id.tabInstrument)
         val tabFx = findViewById<Button>(R.id.tabFx)
+        val tabMixer = findViewById<Button>(R.id.tabMixer)
         val autoSpin = findViewById<Spinner>(R.id.spinnerAutoParam)
         val rollGridSpin = findViewById<Spinner>(R.id.spinnerRollGridSize)
         val rollSnapSpin = findViewById<Spinner>(R.id.spinnerRollSnap)
@@ -2419,6 +2434,7 @@ class MainActivity : AppCompatActivity() {
         pianoRoll.visibility = if (which == 1) View.VISIBLE else View.GONE
         instrumentScroll.visibility = if (which == 2) View.VISIBLE else View.GONE
         fxScroll.visibility = if (which == 3) View.VISIBLE else View.GONE
+        mixerScroll.visibility = if (which == 4) View.VISIBLE else View.GONE
 
         gridSpin.visibility = if (which == 0) View.VISIBLE else View.GONE
         trackSnapSpin.visibility = if (which == 0) View.VISIBLE else View.GONE
@@ -2438,10 +2454,12 @@ class MainActivity : AppCompatActivity() {
         tabSeq.setBackgroundColor(Color.parseColor(if (which == 1) "#6D28D9" else "#191D2B"))
         tabInst.setBackgroundColor(Color.parseColor(if (which == 2) "#6D28D9" else "#191D2B"))
         tabFx.setBackgroundColor(Color.parseColor(if (which == 3) "#6D28D9" else "#191D2B"))
+        tabMixer.setBackgroundColor(Color.parseColor(if (which == 4) "#6D28D9" else "#191D2B"))
 
         if (which == 0) arrangementView.invalidate()
         if (which == 2) rebuildInstrumentPanel()
         if (which == 3) rebuildFxPanel()
+        if (which == 4) rebuildMixerPanel()
     }
 
     private fun setupWorkspaceTabs() {
@@ -2488,6 +2506,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.tabSequencer).setOnClickListener { showWorkspaceTab(1) }
         findViewById<Button>(R.id.tabInstrument).setOnClickListener { showWorkspaceTab(2) }
         findViewById<Button>(R.id.tabFx).setOnClickListener { showWorkspaceTab(3) }
+        findViewById<Button>(R.id.tabMixer).setOnClickListener { showWorkspaceTab(4) }
 
         btnAuto.setOnClickListener {
             if (pianoRoll.automationMode) {
@@ -2838,6 +2857,9 @@ class MainActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = 6 })
         }
+        if (::mixerScroll.isInitialized && mixerScroll.visibility == View.VISIBLE) {
+            rebuildMixerPanel()
+        }
     }
 
     private fun selectTrackByListPos(pos: Int, preservePianoViewport: Boolean = false) {
@@ -2865,10 +2887,12 @@ class MainActivity : AppCompatActivity() {
         AudioEngine.nativeClearTrackEvents(t.index)
         for (clip in t.clips) {
             for ((relStep, note) in clip.notes) {
+                if (relStep !in 0 until clip.lengthSteps) continue
                 val pair = Pair(relStep, note)
                 if (Pair(clip.id, pair) in activeRecKeys) continue
                 val beat = (clip.startStep + relStep) * 0.25
-                val lenSteps = (clip.noteLengths[pair] ?: 1).coerceAtLeast(1)
+                val maxLen = (clip.lengthSteps - relStep).coerceAtLeast(1)
+                val lenSteps = (clip.noteLengths[pair] ?: 1).coerceIn(1, maxLen)
                 val durBeats = (lenSteps * 0.25 - 0.03).coerceAtLeast(0.18)
                 AudioEngine.nativeAddTrackEvent(t.index, beat, 0x90, note, 105)
                 AudioEngine.nativeAddTrackEvent(t.index, beat + durBeats, 0x80, note, 0)
@@ -3202,6 +3226,387 @@ class MainActivity : AppCompatActivity() {
         ).apply { bottomMargin = 8 })
     }
 
+    private fun dp(v: Float): Int = (v * resources.displayMetrics.density).toInt()
+
+    private fun gainToFaderNorm(gain: Float): Float {
+        if (gain <= 0.001f) return 0f
+        val db = 20f * kotlin.math.log10(gain)
+        return if (db <= 0f) {
+            (((db + 60f) / 60f) * 0.745f + 0.005f).coerceIn(0.005f, 0.75f)
+        } else {
+            (0.75f + (db / 9.542425f) * 0.25f).coerceIn(0.75f, 1f)
+        }
+    }
+
+    private fun faderNormToGain(norm: Float): Float {
+        val n = norm.coerceIn(0f, 1f)
+        if (n <= 0.005f) return 0f
+        val db = if (n <= 0.75f) {
+            ((n - 0.005f) / 0.745f) * 60f - 60f
+        } else {
+            ((n - 0.75f) / 0.25f) * 9.542425f
+        }
+        return 10.0.pow(db / 20.0).toFloat().coerceIn(0f, 3f)
+    }
+
+    private fun formatVolumeDb(gain: Float): String {
+        if (gain <= 0.001f) return "-∞ dB"
+        val db = 20f * kotlin.math.log10(gain)
+        return when {
+            kotlin.math.abs(db) < 0.05f -> "0.0 dB"
+            db > 0f -> String.format(Locale.US, "+%.1f dB", db)
+            else -> String.format(Locale.US, "%.1f dB", db)
+        }
+    }
+
+    private fun formatPanLabel(pan: Float): String {
+        val pct = kotlin.math.round(pan * 100f).toInt().coerceIn(-100, 100)
+        return when {
+            pct == 0 -> "Pan: C"
+            pct < 0 -> "Pan: L${-pct}"
+            else -> "Pan: R$pct"
+        }
+    }
+
+    private fun showDbInputDialog(title: String, currentGain: Float, onCommit: (Float) -> Unit) {
+        val currentText = if (currentGain <= 0.001f) "-inf" else {
+            String.format(Locale.US, "%.1f", 20f * kotlin.math.log10(currentGain))
+        }
+        val input = EditText(this).apply {
+            setText(currentText)
+            selectAll()
+            hint = "-60.0 to +9.5 or -inf"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#64748B"))
+        }
+        showThemedDialog(
+            AlertDialog.Builder(this)
+                .setTitle("$title Volume (dB)")
+                .setMessage("Enter dB (-60.0 to +9.5, or -inf):")
+                .setView(input)
+                .setPositiveButton("Set") { _, _ ->
+                    val raw = input.text.toString().trim().lowercase(Locale.US)
+                        .removeSuffix("db").trim().replace(',', '.')
+                    val nextGain = if (raw == "-inf" || raw == "inf" || raw == "-∞") {
+                        0f
+                    } else {
+                        val parsed = raw.toFloatOrNull()
+                        if (parsed == null) {
+                            Toast.makeText(this, "Invalid dB value", Toast.LENGTH_SHORT).show()
+                            return@setPositiveButton
+                        }
+                        if (parsed <= -80f) 0f else 10.0.pow(parsed.coerceIn(-60f, 9.54f) / 20.0).toFloat().coerceIn(0f, 3f)
+                    }
+                    onCommit(nextGain)
+                }
+                .setNeutralButton("0 dB") { _, _ -> onCommit(1.0f) }
+                .setNegativeButton("Cancel", null)
+        )
+    }
+
+    private fun showPanInputDialog(title: String, currentPan: Float, onCommit: (Float) -> Unit) {
+        val curPct = kotlin.math.round(currentPan * 100f).toInt().coerceIn(-100, 100)
+        val input = EditText(this).apply {
+            setText(curPct.toString())
+            selectAll()
+            hint = "-100..100, C, L50, R50"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#64748B"))
+        }
+        showThemedDialog(
+            AlertDialog.Builder(this)
+                .setTitle("$title Panning")
+                .setMessage("Enter pan (-100 Left .. 0 Center .. +100 Right, or L50 / C / R50):")
+                .setView(input)
+                .setPositiveButton("Set") { _, _ ->
+                    val raw = input.text.toString().trim().uppercase(Locale.US).replace("%", "").trim()
+                    val parsedPan = when {
+                        raw == "C" || raw == "CENTER" -> 0f
+                        raw.startsWith("L") -> raw.drop(1).trim().toFloatOrNull()?.let { (-it / 100f).coerceIn(-1f, 1f) }
+                        raw.startsWith("R") -> raw.drop(1).trim().toFloatOrNull()?.let { (it / 100f).coerceIn(-1f, 1f) }
+                        else -> raw.replace(',', '.').toFloatOrNull()?.let { (it / 100f).coerceIn(-1f, 1f) }
+                    }
+                    if (parsedPan == null) {
+                        Toast.makeText(this, "Invalid pan value", Toast.LENGTH_SHORT).show()
+                        return@setPositiveButton
+                    }
+                    onCommit(parsedPan)
+                }
+                .setNeutralButton("Center") { _, _ -> onCommit(0f) }
+                .setNegativeButton("Cancel", null)
+        )
+    }
+
+    private fun rebuildMixerPanel() {
+        mixerPanel.removeAllViews()
+        tracks.forEachIndexed { listPos, t ->
+            val isSel = !isMasterSelected && listPos == selectedTrackIdx
+            mixerPanel.addView(
+                buildMixerStrip(
+                    title = "${listPos + 1}. ${t.name}",
+                    accentHex = t.catalogItem.badgeColor,
+                    isSelected = isSel,
+                    isMaster = false,
+                    mute = t.mute,
+                    solo = t.solo,
+                    fxCount = t.fxSlots.count { it != DawFx.NONE },
+                    volume = t.volume,
+                    pan = t.pan,
+                    onSelect = {
+                        selectTrackByListPos(listPos)
+                    },
+                    onToggleMute = {
+                        pushUndoSnapshot()
+                        t.mute = !t.mute
+                        AudioEngine.nativeSetTrackMute(t.index, t.mute)
+                        rebuildTrackList()
+                        triggerAutosave()
+                    },
+                    onToggleSolo = {
+                        pushUndoSnapshot()
+                        t.solo = !t.solo
+                        AudioEngine.nativeSetTrackSolo(t.index, t.solo)
+                        rebuildTrackList()
+                        triggerAutosave()
+                    },
+                    onOpenFx = {
+                        selectTrackByListPos(listPos)
+                        showWorkspaceTab(3)
+                    },
+                    onVolumeChanged = { g, done ->
+                        t.volume = g
+                        AudioEngine.nativeSetTrackVolume(t.index, t.volume)
+                        if (done) {
+                            rebuildTrackList()
+                            triggerAutosave()
+                        } else {
+                            scheduleAutoSave(250L)
+                        }
+                    },
+                    onPanChanged = { p, done ->
+                        t.pan = p
+                        AudioEngine.nativeSetTrackPan(t.index, t.pan)
+                        if (done) {
+                            rebuildTrackList()
+                            triggerAutosave()
+                        } else {
+                            scheduleAutoSave(250L)
+                        }
+                    }
+                ),
+                LinearLayout.LayoutParams(dp(122f), LinearLayout.LayoutParams.MATCH_PARENT).apply {
+                    marginEnd = dp(6f)
+                }
+            )
+        }
+
+        mixerPanel.addView(
+            buildMixerStrip(
+                title = "MASTER",
+                accentHex = "#F59E0B",
+                isSelected = isMasterSelected,
+                isMaster = true,
+                mute = false,
+                solo = false,
+                fxCount = masterFxSlots.count { it != DawFx.NONE },
+                volume = masterVolume,
+                pan = masterPan,
+                onSelect = {
+                    isMasterSelected = true
+                    rebuildTrackList()
+                },
+                onToggleMute = {},
+                onToggleSolo = {},
+                onOpenFx = {
+                    isMasterSelected = true
+                    rebuildTrackList()
+                    showWorkspaceTab(3)
+                },
+                onVolumeChanged = { g, done ->
+                    masterVolume = g
+                    AudioEngine.nativeSetMasterVolume(masterVolume)
+                    if (done) {
+                        rebuildTrackList()
+                        triggerAutosave()
+                    } else {
+                        scheduleAutoSave(250L)
+                    }
+                },
+                onPanChanged = { p, done ->
+                    masterPan = p
+                    AudioEngine.nativeSetMasterPan(masterPan)
+                    if (done) {
+                        triggerAutosave()
+                    } else {
+                        scheduleAutoSave(250L)
+                    }
+                }
+            ),
+            LinearLayout.LayoutParams(dp(128f), LinearLayout.LayoutParams.MATCH_PARENT)
+        )
+    }
+
+    private fun buildMixerStrip(
+        title: String,
+        accentHex: String,
+        isSelected: Boolean,
+        isMaster: Boolean,
+        mute: Boolean,
+        solo: Boolean,
+        fxCount: Int,
+        volume: Float,
+        pan: Float,
+        onSelect: () -> Unit,
+        onToggleMute: () -> Unit,
+        onToggleSolo: () -> Unit,
+        onOpenFx: () -> Unit,
+        onVolumeChanged: (Float, Boolean) -> Unit,
+        onPanChanged: (Float, Boolean) -> Unit
+    ): LinearLayout {
+        val strip = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8f), dp(8f), dp(8f), dp(8f))
+            background = pillDrawable(
+                if (isSelected) "#192234" else "#121722",
+                if (isSelected) accentHex else "#283244",
+                12f
+            )
+        }
+
+        strip.addView(View(this).apply {
+            setBackgroundColor(Color.parseColor(accentHex))
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(4f)).apply {
+            bottomMargin = dp(6f)
+        })
+
+        strip.addView(TextView(this).apply {
+            text = title
+            textSize = 11.5f
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setTextColor(if (isMaster) Color.parseColor("#F59E0B") else Color.WHITE)
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setPadding(dp(2f), 0, dp(2f), dp(6f))
+            setOnClickListener { onSelect() }
+        })
+
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_HORIZONTAL
+        }
+        if (!isMaster) {
+            btnRow.addView(Button(this).apply {
+                text = "M"
+                textSize = 10f
+                setPadding(0, 0, 0, 0)
+                setTextColor(Color.WHITE)
+                background = pillDrawable(if (mute) "#DC2626" else "#0F172A", if (mute) "#F87171" else "#334155", 8f)
+                setOnClickListener { onToggleMute() }
+            }, LinearLayout.LayoutParams(dp(28f), dp(26f)).apply { marginEnd = dp(4f) })
+
+            btnRow.addView(Button(this).apply {
+                text = "S"
+                textSize = 10f
+                setPadding(0, 0, 0, 0)
+                setTextColor(if (solo) Color.BLACK else Color.WHITE)
+                background = pillDrawable(if (solo) "#F59E0B" else "#0F172A", if (solo) "#FBBF24" else "#334155", 8f)
+                setOnClickListener { onToggleSolo() }
+            }, LinearLayout.LayoutParams(dp(28f), dp(26f)).apply { marginEnd = dp(4f) })
+        }
+        btnRow.addView(Button(this).apply {
+            text = if (fxCount > 0) "FX·$fxCount" else "FX"
+            textSize = 9.5f
+            setPadding(0, 0, 0, 0)
+            setTextColor(if (fxCount > 0) Color.parseColor("#38BDF8") else Color.parseColor("#94A3B8"))
+            background = pillDrawable("#0F172A", if (fxCount > 0) "#38BDF8" else "#334155", 8f)
+            setOnClickListener { onOpenFx() }
+        }, LinearLayout.LayoutParams(dp(if (isMaster) 72f else 42f), dp(26f)))
+        strip.addView(btnRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(8f)
+        })
+
+        var curVol = volume
+        var curPan = pan
+
+        val panValBtn = TextView(this).apply {
+            text = formatPanLabel(curPan)
+            textSize = 10.5f
+            gravity = android.view.Gravity.CENTER
+            setTextColor(Color.parseColor("#38BDF8"))
+            setPadding(dp(4f), dp(4f), dp(4f), dp(4f))
+            background = pillDrawable("#0B0F17", "#334155", 8f)
+        }
+        val panSeek = SeekBar(this).apply {
+            max = 200
+            progress = ((curPan + 1f) * 100f).toInt().coerceIn(0, 200)
+            setPadding(dp(4f), dp(4f), dp(4f), dp(4f))
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                    if (fromUser) {
+                        curPan = ((p / 100f) - 1f).coerceIn(-1f, 1f)
+                        panValBtn.text = formatPanLabel(curPan)
+                        onPanChanged(curPan, false)
+                    }
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) { pushUndoSnapshot() }
+                override fun onStopTrackingTouch(sb: SeekBar?) { onPanChanged(curPan, true) }
+            })
+        }
+        panValBtn.setOnClickListener {
+            showPanInputDialog(title, curPan) { newPan ->
+                pushUndoSnapshot()
+                curPan = newPan
+                panSeek.progress = ((newPan + 1f) * 100f).toInt().coerceIn(0, 200)
+                panValBtn.text = formatPanLabel(newPan)
+                onPanChanged(newPan, true)
+            }
+        }
+        strip.addView(panValBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(2f)
+        })
+        strip.addView(panSeek, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(6f)
+        })
+
+        val dbValBtn = TextView(this).apply {
+            text = formatVolumeDb(curVol)
+            textSize = 11f
+            gravity = android.view.Gravity.CENTER
+            setTextColor(Color.parseColor("#F59E0B"))
+            setPadding(dp(4f), dp(5f), dp(4f), dp(5f))
+            background = pillDrawable("#0B0F17", "#334155", 8f)
+        }
+        val fader = VerticalFaderView(this).apply {
+            accentColor = Color.parseColor(accentHex)
+            unityNorm = 0.75f
+            norm = gainToFaderNorm(curVol)
+            onDragStart = { pushUndoSnapshot() }
+            onValueChanged = { n ->
+                curVol = faderNormToGain(n)
+                dbValBtn.text = formatVolumeDb(curVol)
+                onVolumeChanged(curVol, false)
+            }
+            onDragEnd = { onVolumeChanged(curVol, true) }
+        }
+        dbValBtn.setOnClickListener {
+            showDbInputDialog(title, curVol) { newGain ->
+                pushUndoSnapshot()
+                curVol = newGain
+                fader.norm = gainToFaderNorm(newGain)
+                dbValBtn.text = formatVolumeDb(newGain)
+                onVolumeChanged(newGain, true)
+            }
+        }
+
+        strip.addView(fader, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply {
+            bottomMargin = dp(6f)
+        })
+        strip.addView(dbValBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        return strip
+    }
+
     private fun pillDrawable(fillHex: String, strokeHex: String, radius: Float): GradientDrawable {
         return GradientDrawable().apply {
             setColor(Color.parseColor(fillHex))
@@ -3213,6 +3618,8 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         val ok = AudioEngine.nativeStart()
+        AudioEngine.nativeSetMasterVolume(masterVolume)
+        AudioEngine.nativeSetMasterPan(masterPan)
         for (t in tracks) {
             AudioEngine.nativeSetTrackActive(t.index, true)
             AudioEngine.nativeSetTrackInstrument(t.index, t.catalogItem.engineType.id)

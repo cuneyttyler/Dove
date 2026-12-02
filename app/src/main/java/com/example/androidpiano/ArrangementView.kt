@@ -357,9 +357,11 @@ class ArrangementView @JvmOverloads constructor(
                 }
 
                 for ((relStep, note) in clip.notes) {
+                    if (relStep !in 0 until clip.lengthSteps) continue
                     val nx = clipRect.left + 6f + (relStep.toFloat() / clip.lengthSteps.coerceAtLeast(1)) * (clipRect.width() - 12f)
                     val ny = clipRect.bottom - 8f - (((note - 36).coerceIn(0, 60)) / 60f) * (clipRect.height() - 16f)
-                    val lenSteps = clip.noteLengths[Pair(relStep, note)] ?: 1
+                    val maxLen = (clip.lengthSteps - relStep).coerceAtLeast(1)
+                    val lenSteps = (clip.noteLengths[Pair(relStep, note)] ?: 1).coerceIn(1, maxLen)
                     val noteW = ((lenSteps.toFloat() / clip.lengthSteps.coerceAtLeast(1)) * (clipRect.width() - 12f)).coerceAtLeast(stepW * 0.65f)
                     canvas.drawLine(nx, ny, (nx + noteW).coerceAtMost(clipRect.right - 4f), ny, noteMiniPaint)
                 }
@@ -631,7 +633,17 @@ class ArrangementView @JvmOverloads constructor(
                             }
                             ClipDragMode.RESIZE_END -> {
                                 for (s in clipDragSnapshots) {
-                                    s.clip.lengthSteps = (s.origLen + deltaSteps).coerceAtLeast(4)
+                                    val newLen = (s.origLen + deltaSteps).coerceAtLeast(4)
+                                    s.clip.lengthSteps = newLen
+                                    s.clip.notes.clear()
+                                    s.clip.noteLengths.clear()
+                                    for (k in s.origNotes) {
+                                        if (k.first in 0 until newLen) {
+                                            s.clip.notes.add(k)
+                                            val origLen = (s.origNoteLengths[k] ?: 1).coerceAtLeast(1)
+                                            s.clip.noteLengths[k] = origLen.coerceAtMost((newLen - k.first).coerceAtLeast(1))
+                                        }
+                                    }
                                 }
                             }
                             ClipDragMode.RESIZE_START -> {
@@ -649,7 +661,8 @@ class ArrangementView @JvmOverloads constructor(
                                         if (nr in 0 until newLen) {
                                             val nk = Pair(nr, k.second)
                                             s.clip.notes.add(nk)
-                                            s.clip.noteLengths[nk] = s.origNoteLengths[k] ?: 1
+                                            val origLen = (s.origNoteLengths[k] ?: 1).coerceAtLeast(1)
+                                            s.clip.noteLengths[nk] = origLen.coerceAtMost((newLen - nr).coerceAtLeast(1))
                                         }
                                     }
                                 }

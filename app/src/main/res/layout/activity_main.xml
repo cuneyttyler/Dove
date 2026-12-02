@@ -159,17 +159,16 @@
             android:textColor="#64748B"
             android:textSize="15sp" />
 
-        <Button
+        <ImageButton
             android:id="@+id/btnBoxSelect"
-            android:layout_width="36dp"
+            android:layout_width="38dp"
             android:layout_height="34dp"
             android:layout_marginStart="4dp"
-            android:backgroundTint="#1E293B"
-            android:minWidth="0dp"
-            android:padding="0dp"
-            android:text="▭"
-            android:textColor="#94A3B8"
-            android:textSize="15sp" />
+            android:background="#1E293B"
+            android:contentDescription="Select Rectangle"
+            android:padding="5dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_box_select" />
 
         <TextView
             android:id="@+id/statusText"
@@ -366,6 +365,18 @@
                         android:textColor="#CBD5E1"
                         android:textSize="11sp" />
 
+                    <Button
+                        android:id="@+id/tabMixer"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:layout_marginStart="4dp"
+                        android:backgroundTint="#1E293B"
+                        android:minWidth="0dp"
+                        android:paddingHorizontal="10dp"
+                        android:text="Mixer"
+                        android:textColor="#CBD5E1"
+                        android:textSize="11sp" />
+
                     <View
                         android:layout_width="0dp"
                         android:layout_height="1dp"
@@ -501,6 +512,21 @@
                         android:orientation="vertical"
                         android:padding="6dp" />
                 </ScrollView>
+
+                <HorizontalScrollView
+                    android:id="@+id/mixerPanelScroll"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:fillViewport="true"
+                    android:visibility="gone">
+
+                    <LinearLayout
+                        android:id="@+id/mixerPanel"
+                        android:layout_width="wrap_content"
+                        android:layout_height="match_parent"
+                        android:orientation="horizontal"
+                        android:padding="6dp" />
+                </HorizontalScrollView>
             </FrameLayout>
         </LinearLayout>
     </LinearLayout>

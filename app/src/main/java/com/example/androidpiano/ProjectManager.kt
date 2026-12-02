@@ -837,9 +837,11 @@ object ProjectManager {
             val evs = mutableListOf<Triple<Int, Int, Int>>() // (tick, status, note)
             for (clip in t.clips) {
                 for ((relStep, note) in clip.notes) {
+                    if (relStep !in 0 until clip.lengthSteps) continue
                     val absStep = clip.startStep + relStep
                     if (absStep in startStep until endStep) {
-                        val lenSteps = clip.noteLengths[Pair(relStep, note)] ?: 1
+                        val maxLen = (clip.lengthSteps - relStep).coerceAtLeast(1)
+                        val lenSteps = (clip.noteLengths[Pair(relStep, note)] ?: 1).coerceIn(1, maxLen)
                         val tickOn = (absStep - startStep) * ticksPerStep
                         val tickOff = tickOn + (lenSteps * ticksPerStep - 12).coerceAtLeast(24)
                         evs.add(Triple(tickOn, 0x90 or ch, note.coerceIn(0, 127)))
