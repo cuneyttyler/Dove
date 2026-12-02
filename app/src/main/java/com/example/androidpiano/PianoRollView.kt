@@ -80,6 +80,7 @@ class PianoRollView @JvmOverloads constructor(
     private var scrollX = 0f
     private var scrollY = -1f
     private var zoomXFactor = 1.0f
+    var onZoomChanged: (() -> Unit)? = null
     private val minMidi = 24     // C1
     private val maxMidi = 108    // C8
     private val totalRows = maxMidi - minMidi + 1 // 85 keys across 7 octaves
@@ -113,6 +114,13 @@ class PianoRollView @JvmOverloads constructor(
         return ((rawMax + 15) / 16) * 16
     }
 
+    fun getZoomXFactor(): Float = zoomXFactor
+
+    fun setZoomXFactor(z: Float) {
+        zoomXFactor = z.coerceIn(0.18f, 3.5f)
+        invalidate()
+    }
+
     fun zoomBy(factor: Float) {
         val oldCellW = cellWidthPx()
         zoomXFactor = (zoomXFactor * factor).coerceIn(0.18f, 3.5f)
@@ -121,6 +129,7 @@ class PianoRollView @JvmOverloads constructor(
             scrollX = (scrollX * (newCellW / oldCellW)).coerceAtLeast(0f)
         }
         invalidate()
+        onZoomChanged?.invoke()
     }
 
     private fun cellWidthPx(): Float {

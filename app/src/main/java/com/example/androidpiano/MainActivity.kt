@@ -236,6 +236,9 @@ class MainActivity : AppCompatActivity() {
         setupTrackViewDropTarget()
         setupWorkspaceTabs()
         setupArrangementCallbacks()
+        arrangementView.onZoomChanged = { saveWindowState() }
+        pianoRoll.onZoomChanged = { saveWindowState() }
+        restoreWindowState()
 
         pianoRoll.onBeforeTouchMutate = {
             pushUndoSnapshot()
@@ -1334,8 +1337,9 @@ class MainActivity : AppCompatActivity() {
             "Tap + or drag an Instrument/FX from the left Browser onto tracks (or MASTER BUS for master FX).",
             "Open the Mixer tab next to Track FX for a horizontal mixing console with dB faders, Pan sliders, Mute/Solo, and FX shortcuts.",
             "In Mixer view, tap any track or Master dB volume readout or Pan value to type an exact value in a pop-up.",
-            "Drag the ☰ icon at the top-left corner of a track card to reorder tracks.",
-            "Drag knobs or track sliders to adjust values; long-tap a knob or slider (without moving) to assign Modulation or Automation.",
+            "Drag the ☰ icon on track cards or FX slots (or tap ↑/↓ on FX cards) to reorder tracks and effects.",
+            "Drag knobs or track sliders to adjust values; double-tap any volume, pan, or synth/FX knob to reset it to default.",
+            "Long-tap a knob or track slider (without moving) to assign Modulation or Automation.",
             "PolySynth Oscillators, LFO 1/2, and FX slots support individual ON/OFF toggles, plus Amount & 4 .. 1/32 sync rates.",
             "Echo, Chorus, Flanger, and Arpeggiator support Sync ON/OFF and 4 .. 1/32 tempo divisions."
         ))
@@ -1718,6 +1722,7 @@ class MainActivity : AppCompatActivity() {
             val visible = browserColumn.visibility == View.VISIBLE
             browserColumn.visibility = if (visible) View.GONE else View.VISIBLE
             btnToggleBrowser.text = if (visible) "▶ Browser" else "◀ Browser"
+            saveWindowState()
         }
 
         btnPlay.setOnClickListener {
@@ -1808,6 +1813,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnToggleKeys).setOnClickListener {
             pianoKeyboard.visibility =
                 if (pianoKeyboard.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            saveWindowState()
         }
 
         btnUndo = findViewById(R.id.btnUndo)
@@ -2380,16 +2386,31 @@ class MainActivity : AppCompatActivity() {
         popup.show()
     }
 
-    private fun attachSliderLongTap(sb: SeekBar, t: DawTrackState, paramId: Int, label: String) {
+    private fun attachSliderGestures(
+        sb: SeekBar,
+        defaultProgress: Int,
+        onLongPress: (() -> Unit)? = null,
+        onDoubleTapReset: () -> Unit
+    ) {
         var downX = 0f
         var downY = 0f
         var downProgress = sb.progress
         var moved = false
+        var justDoubleTapped = false
         val detector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onLongPress(e: MotionEvent) {
-                if (!moved && sb.progress == downProgress) {
-                    showSetAutomationMenu(sb, t, paramId, label)
+                if (!moved && !justDoubleTapped && sb.progress == downProgress) {
+                    onLongPress?.invoke()
                 }
+            }
+
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                justDoubleTapped = true
+                moved = true
+                pushUndoSnapshot()
+                sb.progress = defaultProgress
+                onDoubleTapReset()
+                return true
             }
         })
         sb.setOnTouchListener { _, ev ->
@@ -2399,16 +2420,28 @@ class MainActivity : AppCompatActivity() {
                     downY = ev.y
                     downProgress = sb.progress
                     moved = false
-                    detector.setIsLongpressEnabled(true)
+                    justDoubleTapped = false
+                    detector.setIsLongpressEnabled(onLongPress != null)
+                    detector.onTouchEvent(ev)
+                    return@setOnTouchListener justDoubleTapped
                 }
                 MotionEvent.ACTION_MOVE -> {
+                    if (justDoubleTapped) return@setOnTouchListener true
                     if (kotlin.math.abs(ev.x - downX) > 8f || kotlin.math.abs(ev.y - downY) > 8f || sb.progress != downProgress) {
                         moved = true
                         detector.setIsLongpressEnabled(false)
                     }
+                    if (!moved) detector.onTouchEvent(ev)
+                    return@setOnTouchListener false
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    detector.onTouchEvent(ev)
+                    if (justDoubleTapped) {
+                        justDoubleTapped = false
+                        return@setOnTouchListener true
+                    }
                 }
             }
-            if (!moved) detector.onTouchEvent(ev)
             false
         }
     }
@@ -2604,8 +2637,17 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 override fun onStartTrackingTouch(sb: SeekBar?) { pushUndoSnapshot() }
-                override fun onStopTrackingTouch(sb: SeekBar?) { triggerAutosave() }
+                override fun onStopTrackingTouch(sb: SeekBar?) {
+                    triggerAutosave()
+                    if (::mixerScroll.isInitialized && mixerScroll.visibility == View.VISIBLE) rebuildMixerPanel()
+                }
             })
+            attachSliderGestures(this, defaultProgress = 100) {
+                masterVolume = 1.0f
+                AudioEngine.nativeSetMasterVolume(1.0f)
+                if (::mixerScroll.isInitialized && mixerScroll.visibility == View.VISIBLE) rebuildMixerPanel()
+                triggerAutosave()
+            }
         }
         masterCtrl.addView(btnMasterFx, LinearLayout.LayoutParams(78, 52))
         masterCtrl.addView(masterVolBar)
@@ -2816,9 +2858,21 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                     override fun onStartTrackingTouch(sb: SeekBar?) { pushUndoSnapshot() }
-                    override fun onStopTrackingTouch(sb: SeekBar?) { triggerAutosave() }
+                    override fun onStopTrackingTouch(sb: SeekBar?) {
+                        triggerAutosave()
+                        if (::mixerScroll.isInitialized && mixerScroll.visibility == View.VISIBLE) rebuildMixerPanel()
+                    }
                 })
-                attachSliderLongTap(this, t, 0, "Track Volume")
+                attachSliderGestures(
+                    this,
+                    defaultProgress = 100,
+                    onLongPress = { showSetAutomationMenu(this, t, 0, "Track Volume") }
+                ) {
+                    t.volume = 1.0f
+                    AudioEngine.nativeSetTrackVolume(t.index, 1.0f)
+                    if (::mixerScroll.isInitialized && mixerScroll.visibility == View.VISIBLE) rebuildMixerPanel()
+                    triggerAutosave()
+                }
             }
             val panLabel = TextView(this).apply {
                 text = "P"
@@ -2843,9 +2897,21 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                     override fun onStartTrackingTouch(sb: SeekBar?) { pushUndoSnapshot() }
-                    override fun onStopTrackingTouch(sb: SeekBar?) { triggerAutosave() }
+                    override fun onStopTrackingTouch(sb: SeekBar?) {
+                        triggerAutosave()
+                        if (::mixerScroll.isInitialized && mixerScroll.visibility == View.VISIBLE) rebuildMixerPanel()
+                    }
                 })
-                attachSliderLongTap(this, t, 1, "Track Pan")
+                attachSliderGestures(
+                    this,
+                    defaultProgress = 100,
+                    onLongPress = { showSetAutomationMenu(this, t, 1, "Track Pan") }
+                ) {
+                    t.pan = 0.0f
+                    AudioEngine.nativeSetTrackPan(t.index, 0.0f)
+                    if (::mixerScroll.isInitialized && mixerScroll.visibility == View.VISIBLE) rebuildMixerPanel()
+                    triggerAutosave()
+                }
             }
             slidersRow.addView(volLabel)
             slidersRow.addView(volBar)
@@ -2913,10 +2979,10 @@ class MainActivity : AppCompatActivity() {
             setAdsr(t.samplerAttack, t.samplerDecay, t.samplerSustain, t.samplerRelease)
             onDragStart = { pushUndoSnapshot() }
         }
-        val kA = RotaryKnobView(this).apply { label = "Atk"; value = t.samplerAttack; onDragStart = { pushUndoSnapshot() } }
-        val kD = RotaryKnobView(this).apply { label = "Dec"; value = t.samplerDecay; onDragStart = { pushUndoSnapshot() } }
-        val kS = RotaryKnobView(this).apply { label = "Sus"; value = t.samplerSustain; onDragStart = { pushUndoSnapshot() } }
-        val kR = RotaryKnobView(this).apply { label = "Rel"; value = t.samplerRelease; onDragStart = { pushUndoSnapshot() } }
+        val kA = RotaryKnobView(this).apply { label = "Atk"; defaultValue = 0.0f; value = t.samplerAttack; onDragStart = { pushUndoSnapshot() } }
+        val kD = RotaryKnobView(this).apply { label = "Dec"; defaultValue = 0.25f; value = t.samplerDecay; onDragStart = { pushUndoSnapshot() } }
+        val kS = RotaryKnobView(this).apply { label = "Sus"; defaultValue = 1.0f; value = t.samplerSustain; onDragStart = { pushUndoSnapshot() } }
+        val kR = RotaryKnobView(this).apply { label = "Rel"; defaultValue = 0.22f; value = t.samplerRelease; onDragStart = { pushUndoSnapshot() } }
 
         fun pushAdsr() {
             AudioEngine.nativeSetSamplerAdsr(t.index, t.samplerAttack, t.samplerDecay, t.samplerSustain, t.samplerRelease)
@@ -3082,6 +3148,49 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun reorderFxSlot(
+        fromSlot: Int,
+        toSlot: Int,
+        fxSlots: Array<DawFx>,
+        fxEnabled: BooleanArray,
+        fxParams: Array<FloatArray>,
+        onSlotChanged: (Int, DawFx, Boolean) -> Unit,
+        onParamChanged: (Int, Int, Float) -> Unit
+    ) {
+        if (fromSlot == toSlot || fromSlot !in fxSlots.indices || toSlot !in fxSlots.indices) return
+        pushUndoSnapshot()
+        val movedFx = fxSlots[fromSlot]
+        val movedEn = fxEnabled[fromSlot]
+        val movedParams = fxParams[fromSlot].copyOf()
+        if (fromSlot < toSlot) {
+            for (i in fromSlot until toSlot) {
+                fxSlots[i] = fxSlots[i + 1]
+                fxEnabled[i] = fxEnabled[i + 1]
+                fxParams[i] = fxParams[i + 1]
+            }
+        } else {
+            for (i in fromSlot downTo toSlot + 1) {
+                fxSlots[i] = fxSlots[i - 1]
+                fxEnabled[i] = fxEnabled[i - 1]
+                fxParams[i] = fxParams[i - 1]
+            }
+        }
+        fxSlots[toSlot] = movedFx
+        fxEnabled[toSlot] = movedEn
+        fxParams[toSlot] = movedParams
+
+        for (sl in fxSlots.indices) {
+            val fx = fxSlots[sl]
+            onSlotChanged(sl, fx, fx != DawFx.NONE && fxEnabled[sl])
+            for (p in 0 until 8) {
+                onParamChanged(sl, p, fxParams[sl][p])
+            }
+        }
+        rebuildTrackList()
+        rebuildFxPanel()
+        triggerAutosave()
+    }
+
     private fun addFxCardToPanel(
         slot: Int,
         slotLabel: String,
@@ -3099,12 +3208,22 @@ class MainActivity : AppCompatActivity() {
             setPadding(10, 8, 10, 10)
             background = pillDrawable("#171E2B", if (currentFx != DawFx.NONE) accentHex else "#283244", 12f)
         }
-        val topRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val topRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+        }
+        val dragHandle = TextView(this).apply {
+            text = "☰"
+            setTextColor(Color.parseColor("#64748B"))
+            textSize = 14f
+            setPadding(4, 4, 10, 4)
+        }
+        topRow.addView(dragHandle)
         topRow.addView(TextView(this).apply {
             text = slotLabel
             setTextColor(Color.parseColor("#F59E0B"))
             textSize = 12f
-            setPadding(0, 10, 8, 0)
+            setPadding(0, 6, 8, 6)
         })
         topRow.addView(Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, fxList.map { it.displayName })
@@ -3126,6 +3245,28 @@ class MainActivity : AppCompatActivity() {
                 override fun onNothingSelected(p: AdapterView<*>?) {}
             }
         })
+        topRow.addView(Button(this).apply {
+            text = "↑"
+            textSize = 11f
+            setPadding(0, 0, 0, 0)
+            isEnabled = slot > 0
+            setTextColor(if (slot > 0) Color.WHITE else Color.parseColor("#475569"))
+            background = pillDrawable("#1E2334", "#334155", 8f)
+            setOnClickListener {
+                reorderFxSlot(slot, slot - 1, fxSlots, fxEnabled, fxParams, onSlotChanged, onParamChanged)
+            }
+        }, LinearLayout.LayoutParams(54, 54).apply { marginEnd = 4 })
+        topRow.addView(Button(this).apply {
+            text = "↓"
+            textSize = 11f
+            setPadding(0, 0, 0, 0)
+            isEnabled = slot < fxSlots.lastIndex
+            setTextColor(if (slot < fxSlots.lastIndex) Color.WHITE else Color.parseColor("#475569"))
+            background = pillDrawable("#1E2334", "#334155", 8f)
+            setOnClickListener {
+                reorderFxSlot(slot, slot + 1, fxSlots, fxEnabled, fxParams, onSlotChanged, onParamChanged)
+            }
+        }, LinearLayout.LayoutParams(54, 54).apply { marginEnd = 6 })
         if (currentFx != DawFx.NONE) {
             topRow.addView(Button(this).apply {
                 text = if (fxEnabled[slot]) "ON" else "OFF"
@@ -3140,6 +3281,37 @@ class MainActivity : AppCompatActivity() {
                     triggerAutosave()
                 }
             }, LinearLayout.LayoutParams(86, 60))
+        }
+        dragHandle.setOnTouchListener { _, ev ->
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+                val clip = ClipData.newPlainText("FX_REORDER", "FX_REORDER:$slot")
+                card.startDragAndDrop(clip, View.DragShadowBuilder(card), null, 0)
+                true
+            } else false
+        }
+        val baseCardBg = { pillDrawable("#171E2B", if (fxSlots[slot] != DawFx.NONE) accentHex else "#283244", 12f) }
+        card.setOnDragListener { _, event ->
+            when (event.action) {
+                DragEvent.ACTION_DRAG_STARTED -> event.clipDescription?.label?.toString() == "FX_REORDER"
+                DragEvent.ACTION_DRAG_ENTERED -> {
+                    card.background = pillDrawable("#1E293B", "#38BDF8", 12f)
+                    true
+                }
+                DragEvent.ACTION_DRAG_EXITED, DragEvent.ACTION_DRAG_ENDED -> {
+                    card.background = baseCardBg()
+                    true
+                }
+                DragEvent.ACTION_DROP -> {
+                    card.background = baseCardBg()
+                    val payload = event.clipData?.getItemAt(0)?.text?.toString() ?: return@setOnDragListener false
+                    if (payload.startsWith("FX_REORDER:")) {
+                        val fromSlot = payload.removePrefix("FX_REORDER:").toIntOrNull() ?: return@setOnDragListener false
+                        reorderFxSlot(fromSlot, slot, fxSlots, fxEnabled, fxParams, onSlotChanged, onParamChanged)
+                        true
+                    } else false
+                }
+                else -> true
+            }
         }
         card.addView(topRow)
 
@@ -3202,6 +3374,7 @@ class MainActivity : AppCompatActivity() {
                 if (synced && pid == 0) return@forEachIndexed
                 knobRow.addView(RotaryKnobView(this).apply {
                     label = pName.substringBefore(' ')
+                    defaultValue = DawFx.defaultParamArray()[pid]
                     value = fxParams[slot][pid]
                     onDragStart = { pushUndoSnapshot() }
                     onValueChanged = { v ->
@@ -3553,6 +3726,11 @@ class MainActivity : AppCompatActivity() {
                 override fun onStartTrackingTouch(sb: SeekBar?) { pushUndoSnapshot() }
                 override fun onStopTrackingTouch(sb: SeekBar?) { onPanChanged(curPan, true) }
             })
+            attachSliderGestures(this, defaultProgress = 100) {
+                curPan = 0.0f
+                panValBtn.text = formatPanLabel(0.0f)
+                onPanChanged(0.0f, true)
+            }
         }
         panValBtn.setOnClickListener {
             showPanInputDialog(title, curPan) { newPan ->
@@ -3607,6 +3785,34 @@ class MainActivity : AppCompatActivity() {
         return strip
     }
 
+    private fun saveWindowState() {
+        getSharedPreferences("dove_ui_state", MODE_PRIVATE).edit()
+            .putBoolean("keys_open", pianoKeyboard.visibility == View.VISIBLE)
+            .putBoolean("browser_open", browserColumn.visibility == View.VISIBLE)
+            .putFloat("track_bar_width", arrangementView.getBarWidthPx())
+            .putFloat("track_row_height", arrangementView.getRowHeightPx())
+            .putFloat("piano_zoom_x", pianoRoll.getZoomXFactor())
+            .apply()
+    }
+
+    private fun restoreWindowState() {
+        val prefs = getSharedPreferences("dove_ui_state", MODE_PRIVATE)
+        val keysOpen = prefs.getBoolean("keys_open", true)
+        pianoKeyboard.visibility = if (keysOpen) View.VISIBLE else View.GONE
+        val browserOpen = prefs.getBoolean("browser_open", true)
+        browserColumn.visibility = if (browserOpen) View.VISIBLE else View.GONE
+        findViewById<Button>(R.id.btnToggleBrowser).text = if (browserOpen) "◀ Browser" else "▶ Browser"
+        if (prefs.contains("track_bar_width")) {
+            arrangementView.setZoomState(
+                prefs.getFloat("track_bar_width", 210f),
+                prefs.getFloat("track_row_height", 124f)
+            )
+        }
+        if (prefs.contains("piano_zoom_x")) {
+            pianoRoll.setZoomXFactor(prefs.getFloat("piano_zoom_x", 1.0f))
+        }
+    }
+
     private fun pillDrawable(fillHex: String, strokeHex: String, radius: Float): GradientDrawable {
         return GradientDrawable().apply {
             setColor(Color.parseColor(fillHex))
@@ -3642,6 +3848,7 @@ class MainActivity : AppCompatActivity() {
         super.onPause()
         uiHandler.removeCallbacks(playheadTicker)
         uiHandler.removeCallbacks(debouncedAutosaveRunnable)
+        saveWindowState()
         triggerAutosave(fromLifecyclePause = true)
         midiInputManager.stop()
         AudioEngine.nativeStop()

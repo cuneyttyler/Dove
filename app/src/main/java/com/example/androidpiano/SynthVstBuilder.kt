@@ -1,8 +1,11 @@
 package com.example.androidpiano
 
+import android.content.ClipData
 import android.content.Context
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.view.DragEvent
+import android.view.MotionEvent
 import android.view.View
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
@@ -100,6 +103,20 @@ object SynthVstBuilder {
         }
     }
 
+    private var cachedDefaultPresetName: String? = null
+    private var cachedDefaultSynth: SynthState = SynthState()
+
+    private fun defaultSynthFor(track: DawTrackState): SynthState {
+        val name = track.synth.presetName
+        if (cachedDefaultPresetName != name) {
+            cachedDefaultPresetName = name
+            val d = SynthState(presetName = name)
+            SynthPresets.all.firstOrNull { it.name == name }?.configure?.invoke(d)
+            cachedDefaultSynth = d
+        }
+        return cachedDefaultSynth
+    }
+
     private fun buildPresetsAndOsc(
         context: Context,
         parent: LinearLayout,
@@ -107,6 +124,7 @@ object SynthVstBuilder {
         onPresetApplied: () -> Unit
     ) {
         val s = track.synth
+        val def = defaultSynthFor(track)
 
         // Preset Browser Card
         val presetBox = LinearLayout(context).apply {
@@ -199,13 +217,13 @@ object SynthVstBuilder {
             AudioEngine.nativeSetSynthParam(track.index, 0, it.toFloat())
         }
         val osc1Knobs = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-        osc1Knobs.addView(makeModKnob(context, track, "Level", s.osc1Level, 6, "#8B5CF6") {
+        osc1Knobs.addView(makeModKnob(context, track, "Level", s.osc1Level, 6, "#8B5CF6", def.osc1Level) {
             s.osc1Level = it; AudioEngine.nativeSetSynthParam(track.index, 1, it)
         })
-        osc1Knobs.addView(makeModKnob(context, track, "Coarse", s.osc1Coarse, 2, "#8B5CF6") {
+        osc1Knobs.addView(makeModKnob(context, track, "Coarse", s.osc1Coarse, 2, "#8B5CF6", def.osc1Coarse) {
             s.osc1Coarse = it; AudioEngine.nativeSetSynthParam(track.index, 2, it)
         })
-        osc1Knobs.addView(makeModKnob(context, track, "Detune", s.osc1Detune, 3, "#8B5CF6") {
+        osc1Knobs.addView(makeModKnob(context, track, "Detune", s.osc1Detune, 3, "#8B5CF6", def.osc1Detune) {
             s.osc1Detune = it; AudioEngine.nativeSetSynthParam(track.index, 3, it)
         })
         osc1Right.addView(osc1Knobs)
@@ -253,23 +271,23 @@ object SynthVstBuilder {
             AudioEngine.nativeSetSynthParam(track.index, 4, it.toFloat())
         }
         val osc2KnobsA = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-        osc2KnobsA.addView(makeModKnob(context, track, "Level", s.osc2Level, 7, "#38BDF8") {
+        osc2KnobsA.addView(makeModKnob(context, track, "Level", s.osc2Level, 7, "#38BDF8", def.osc2Level) {
             s.osc2Level = it; AudioEngine.nativeSetSynthParam(track.index, 5, it)
         })
-        osc2KnobsA.addView(makeModKnob(context, track, "Coarse", s.osc2Coarse, 2, "#38BDF8") {
+        osc2KnobsA.addView(makeModKnob(context, track, "Coarse", s.osc2Coarse, 2, "#38BDF8", def.osc2Coarse) {
             s.osc2Coarse = it; AudioEngine.nativeSetSynthParam(track.index, 6, it)
         })
-        osc2KnobsA.addView(makeModKnob(context, track, "Detune", s.osc2Detune, 3, "#38BDF8") {
+        osc2KnobsA.addView(makeModKnob(context, track, "Detune", s.osc2Detune, 3, "#38BDF8", def.osc2Detune) {
             s.osc2Detune = it; AudioEngine.nativeSetSynthParam(track.index, 7, it)
         })
         val osc2KnobsB = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-        osc2KnobsB.addView(makeModKnob(context, track, "Sub", s.subLevel, 8, "#F59E0B") {
+        osc2KnobsB.addView(makeModKnob(context, track, "Sub", s.subLevel, 8, "#F59E0B", def.subLevel) {
             s.subLevel = it; AudioEngine.nativeSetSynthParam(track.index, 8, it)
         })
-        osc2KnobsB.addView(makeModKnob(context, track, "Noise", s.noiseLevel, 9, "#F59E0B") {
+        osc2KnobsB.addView(makeModKnob(context, track, "Noise", s.noiseLevel, 9, "#F59E0B", def.noiseLevel) {
             s.noiseLevel = it; AudioEngine.nativeSetSynthParam(track.index, 9, it)
         })
-        osc2KnobsB.addView(makeModKnob(context, track, "FM/Fold", s.fmAmount, 4, "#F59E0B") {
+        osc2KnobsB.addView(makeModKnob(context, track, "FM/Fold", s.fmAmount, 4, "#F59E0B", def.fmAmount) {
             s.fmAmount = it; wf1.fmAmount = it; wf2.fmAmount = it
             AudioEngine.nativeSetSynthParam(track.index, 10, it)
         })
@@ -280,6 +298,7 @@ object SynthVstBuilder {
 
     private fun buildFilterAndEnv(context: Context, parent: LinearLayout, track: DawTrackState) {
         val s = track.synth
+        val def = defaultSynthFor(track)
 
         val filterCurve = FilterCurveView(context).apply {
             filterModel = s.filterModel
@@ -292,15 +311,15 @@ object SynthVstBuilder {
             filterCurve.filterModel = it
             AudioEngine.nativeSetSynthParam(track.index, 11, it.toFloat())
         }
-        val cutoffKnob = makeModKnob(context, track, "Cutoff", s.cutoff, 0, "#8B5CF6") {
+        val cutoffKnob = makeModKnob(context, track, "Cutoff", s.cutoff, 0, "#8B5CF6", def.cutoff) {
             s.cutoff = it; filterCurve.cutoff = it
             AudioEngine.nativeSetSynthParam(track.index, 12, it)
         }
-        val resKnob = makeModKnob(context, track, "Res", s.resonance, 1, "#8B5CF6") {
+        val resKnob = makeModKnob(context, track, "Res", s.resonance, 1, "#8B5CF6", def.resonance) {
             s.resonance = it; filterCurve.resonance = it
             AudioEngine.nativeSetSynthParam(track.index, 13, it)
         }
-        val drvKnob = makeModKnob(context, track, "Drive", s.filterDrive, 10, "#F59E0B") {
+        val drvKnob = makeModKnob(context, track, "Drive", s.filterDrive, 10, "#F59E0B", def.filterDrive) {
             s.filterDrive = it; AudioEngine.nativeSetSynthParam(track.index, 14, it)
         }
         filterCurve.onFilterChanged = { c, r ->
@@ -321,19 +340,19 @@ object SynthVstBuilder {
             setAdsr(s.volAttack, s.volDecay, s.volSustain, s.volRelease)
             onDragStart = { beforeEditCb?.invoke() }
         }
-        val vA = makeKnob(context, "Atk", s.volAttack, "#38BDF8") {
+        val vA = makeKnob(context, "Atk", s.volAttack, "#38BDF8", def.volAttack) {
             s.volAttack = it; AudioEngine.nativeSetSynthParam(track.index, 15, it)
             volEnvView.setAdsr(s.volAttack, s.volDecay, s.volSustain, s.volRelease)
         }
-        val vD = makeKnob(context, "Dec", s.volDecay, "#38BDF8") {
+        val vD = makeKnob(context, "Dec", s.volDecay, "#38BDF8", def.volDecay) {
             s.volDecay = it; AudioEngine.nativeSetSynthParam(track.index, 16, it)
             volEnvView.setAdsr(s.volAttack, s.volDecay, s.volSustain, s.volRelease)
         }
-        val vS = makeKnob(context, "Sus", s.volSustain, "#38BDF8") {
+        val vS = makeKnob(context, "Sus", s.volSustain, "#38BDF8", def.volSustain) {
             s.volSustain = it; AudioEngine.nativeSetSynthParam(track.index, 17, it)
             volEnvView.setAdsr(s.volAttack, s.volDecay, s.volSustain, s.volRelease)
         }
-        val vR = makeKnob(context, "Rel", s.volRelease, "#38BDF8") {
+        val vR = makeKnob(context, "Rel", s.volRelease, "#38BDF8", def.volRelease) {
             s.volRelease = it; AudioEngine.nativeSetSynthParam(track.index, 18, it)
             volEnvView.setAdsr(s.volAttack, s.volDecay, s.volSustain, s.volRelease)
         }
@@ -356,19 +375,19 @@ object SynthVstBuilder {
             setAdsr(s.modAttack, s.modDecay, s.modSustain, s.modRelease)
             onDragStart = { beforeEditCb?.invoke() }
         }
-        val mA = makeKnob(context, "Atk", s.modAttack, "#F59E0B") {
+        val mA = makeKnob(context, "Atk", s.modAttack, "#F59E0B", def.modAttack) {
             s.modAttack = it; AudioEngine.nativeSetSynthParam(track.index, 19, it)
             modEnvView.setAdsr(s.modAttack, s.modDecay, s.modSustain, s.modRelease)
         }
-        val mD = makeKnob(context, "Dec", s.modDecay, "#F59E0B") {
+        val mD = makeKnob(context, "Dec", s.modDecay, "#F59E0B", def.modDecay) {
             s.modDecay = it; AudioEngine.nativeSetSynthParam(track.index, 20, it)
             modEnvView.setAdsr(s.modAttack, s.modDecay, s.modSustain, s.modRelease)
         }
-        val mS = makeKnob(context, "Sus", s.modSustain, "#F59E0B") {
+        val mS = makeKnob(context, "Sus", s.modSustain, "#F59E0B", def.modSustain) {
             s.modSustain = it; AudioEngine.nativeSetSynthParam(track.index, 21, it)
             modEnvView.setAdsr(s.modAttack, s.modDecay, s.modSustain, s.modRelease)
         }
-        val mR = makeKnob(context, "Rel", s.modRelease, "#F59E0B") {
+        val mR = makeKnob(context, "Rel", s.modRelease, "#F59E0B", def.modRelease) {
             s.modRelease = it; AudioEngine.nativeSetSynthParam(track.index, 22, it)
             modEnvView.setAdsr(s.modAttack, s.modDecay, s.modSustain, s.modRelease)
         }
@@ -388,6 +407,7 @@ object SynthVstBuilder {
 
     private fun buildLfoAndMod(context: Context, parent: LinearLayout, track: DawTrackState) {
         val s = track.synth
+        val def = defaultSynthFor(track)
 
         buildLfoCard(
             context = context,
@@ -397,7 +417,9 @@ object SynthVstBuilder {
             enabled = s.lfo1Enabled,
             wave = s.lfo1Wave,
             rate = s.lfo1Rate,
+            defaultRate = def.lfo1Rate,
             amount = s.lfo1Amount,
+            defaultAmount = def.lfo1Amount,
             sync = s.lfo1Sync,
             syncRateIdx = s.lfo1SyncRateIdx,
             waveParamId = 23,
@@ -423,7 +445,9 @@ object SynthVstBuilder {
             enabled = s.lfo2Enabled,
             wave = s.lfo2Wave,
             rate = s.lfo2Rate,
+            defaultRate = def.lfo2Rate,
             amount = s.lfo2Amount,
+            defaultAmount = def.lfo2Amount,
             sync = s.lfo2Sync,
             syncRateIdx = s.lfo2SyncRateIdx,
             waveParamId = 25,
@@ -461,7 +485,7 @@ object SynthVstBuilder {
                 AudioEngine.nativeSetSynthParam(track.index, 41 + slot * 3, it.toFloat())
             }
             row.addView(spinCol)
-            row.addView(makeKnob(context, "Depth", s.modAmounts[slot], "#8B5CF6") {
+            row.addView(makeKnob(context, "Depth", s.modAmounts[slot], "#8B5CF6", def.modAmounts[slot]) {
                 s.modAmounts[slot] = it
                 AudioEngine.nativeSetSynthParam(track.index, 42 + slot * 3, it)
             })
@@ -473,6 +497,7 @@ object SynthVstBuilder {
 
     private fun buildArpAndFx(context: Context, parent: LinearLayout, track: DawTrackState) {
         val s = track.synth
+        val def = defaultSynthFor(track)
         parent.addView(sectionTitle(context, "ARPEGGIATOR"))
 
         val arpCard = LinearLayout(context).apply {
@@ -506,13 +531,45 @@ object SynthVstBuilder {
             s.arpOctaves = it + 1; AudioEngine.nativeSetSynthParam(track.index, 30, (it + 1).toFloat())
         }
         arpCard.addView(arpLeft)
-        arpCard.addView(makeKnob(context, "Gate", s.arpGate, "#8B5CF6") {
+        arpCard.addView(makeKnob(context, "Gate", s.arpGate, "#8B5CF6", def.arpGate) {
             s.arpGate = it; AudioEngine.nativeSetSynthParam(track.index, 31, it)
         })
         parent.addView(arpCard)
 
-        parent.addView(sectionTitle(context, "SYNTH INTERNAL FX RACK"))
+        parent.addView(sectionTitle(context, "SYNTH INTERNAL FX RACK (Drag ☰ or tap ↑/↓ to reorder)"))
         val fxList = DawFx.values()
+        fun reorderSynthFx(fromSlot: Int, toSlot: Int) {
+            if (fromSlot == toSlot || fromSlot !in 0 until 3 || toSlot !in 0 until 3) return
+            beforeEditCb?.invoke()
+            val movedFx = s.synthFxSlots[fromSlot]
+            val movedEn = s.synthFxEnabled[fromSlot]
+            val movedParams = s.synthFxParams[fromSlot].copyOf()
+            if (fromSlot < toSlot) {
+                for (i in fromSlot until toSlot) {
+                    s.synthFxSlots[i] = s.synthFxSlots[i + 1]
+                    s.synthFxEnabled[i] = s.synthFxEnabled[i + 1]
+                    s.synthFxParams[i] = s.synthFxParams[i + 1]
+                }
+            } else {
+                for (i in fromSlot downTo toSlot + 1) {
+                    s.synthFxSlots[i] = s.synthFxSlots[i - 1]
+                    s.synthFxEnabled[i] = s.synthFxEnabled[i - 1]
+                    s.synthFxParams[i] = s.synthFxParams[i - 1]
+                }
+            }
+            s.synthFxSlots[toSlot] = movedFx
+            s.synthFxEnabled[toSlot] = movedEn
+            s.synthFxParams[toSlot] = movedParams
+            for (sl in 0 until 3) {
+                val fx = s.synthFxSlots[sl]
+                AudioEngine.nativeSetSynthFxSlot(track.index, sl, fx.id, fx != DawFx.NONE && s.synthFxEnabled[sl])
+                for (p in 0 until 8) {
+                    AudioEngine.nativeSetSynthFxParam(track.index, sl, p, s.synthFxParams[sl][p])
+                }
+            }
+            afterEditCb?.invoke()
+            build(context, parent, track) {}
+        }
         for (slot in 0 until 3) {
             val cur = s.synthFxSlots[slot]
             val fxOn = s.synthFxEnabled[slot]
@@ -522,7 +579,17 @@ object SynthVstBuilder {
                 alpha = if (fxOn) 1f else 0.4f
             }
             val right = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-            val topFxRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            val topFxRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+            }
+            val handle = TextView(context).apply {
+                text = "☰"
+                setTextColor(Color.parseColor("#64748B"))
+                textSize = 14f
+                setPadding(4, 4, 10, 4)
+            }
+            topFxRow.addView(handle)
             val spinWrap = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -541,6 +608,24 @@ object SynthVstBuilder {
                 }
             }
             topFxRow.addView(spinWrap)
+            topFxRow.addView(Button(context).apply {
+                text = "↑"
+                textSize = 11f
+                setPadding(0, 0, 0, 0)
+                setTextColor(if (slot > 0) Color.WHITE else Color.parseColor("#475569"))
+                isEnabled = slot > 0
+                background = cardDrawable("#1E2334", "#334155", 8f)
+                setOnClickListener { reorderSynthFx(slot, slot - 1) }
+            }, LinearLayout.LayoutParams(54, 54).apply { marginEnd = 4 })
+            topFxRow.addView(Button(context).apply {
+                text = "↓"
+                textSize = 11f
+                setPadding(0, 0, 0, 0)
+                setTextColor(if (slot < 2) Color.WHITE else Color.parseColor("#475569"))
+                isEnabled = slot < 2
+                background = cardDrawable("#1E2334", "#334155", 8f)
+                setOnClickListener { reorderSynthFx(slot, slot + 1) }
+            }, LinearLayout.LayoutParams(54, 54).apply { marginEnd = 6 })
             if (cur != DawFx.NONE) {
                 topFxRow.addView(Button(context).apply {
                     text = if (fxOn) "ON" else "OFF"
@@ -589,14 +674,48 @@ object SynthVstBuilder {
             val kRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             cur.paramNames.forEachIndexed { pid, pName ->
                 if (synced && pid == 0) return@forEachIndexed
-                kRow.addView(makeKnob(context, pName.substringBefore(' '), s.synthFxParams[slot][pid], "#8B5CF6") { v ->
+                val defFxVal = if (def.synthFxSlots[slot] == cur) def.synthFxParams[slot][pid] else DawFx.defaultParamArray()[pid]
+                kRow.addView(makeKnob(context, pName.substringBefore(' '), s.synthFxParams[slot][pid], "#8B5CF6", defFxVal) { v ->
                     s.synthFxParams[slot][pid] = v
                     vis.invalidate()
                     AudioEngine.nativeSetSynthFxParam(track.index, slot, pid, v)
                 })
             }
             right.addView(kRow)
-            parent.addView(splitCard(context, "SYNTH FX SLOT ${slot + 1}", vis, right, if (cur.supportsSync) 195 else 160))
+            val card = splitCard(context, "SYNTH FX SLOT ${slot + 1}", vis, right, if (cur.supportsSync) 195 else 160)
+            handle.setOnTouchListener { _, ev ->
+                if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+                    val clip = ClipData.newPlainText("SYNTH_FX_REORDER", "SYNTH_FX_REORDER:$slot")
+                    card.startDragAndDrop(clip, View.DragShadowBuilder(card), null, 0)
+                    true
+                } else false
+            }
+            card.setOnDragListener { _, event ->
+                when (event.action) {
+                    DragEvent.ACTION_DRAG_STARTED -> {
+                        event.clipDescription?.label?.toString() == "SYNTH_FX_REORDER"
+                    }
+                    DragEvent.ACTION_DRAG_ENTERED -> {
+                        card.background = cardDrawable("#1E293B", "#38BDF8", 14f)
+                        true
+                    }
+                    DragEvent.ACTION_DRAG_EXITED, DragEvent.ACTION_DRAG_ENDED -> {
+                        card.background = cardDrawable("#141824", "#2B3248", 14f)
+                        true
+                    }
+                    DragEvent.ACTION_DROP -> {
+                        card.background = cardDrawable("#141824", "#2B3248", 14f)
+                        val payload = event.clipData?.getItemAt(0)?.text?.toString() ?: return@setOnDragListener false
+                        if (payload.startsWith("SYNTH_FX_REORDER:")) {
+                            val fromSlot = payload.removePrefix("SYNTH_FX_REORDER:").toIntOrNull() ?: return@setOnDragListener false
+                            reorderSynthFx(fromSlot, slot)
+                            true
+                        } else false
+                    }
+                    else -> true
+                }
+            }
+            parent.addView(card)
         }
     }
 
@@ -608,7 +727,9 @@ object SynthVstBuilder {
         enabled: Boolean,
         wave: Int,
         rate: Float,
+        defaultRate: Float,
         amount: Float,
+        defaultAmount: Float,
         sync: Boolean,
         syncRateIdx: Int,
         waveParamId: Int,
@@ -679,13 +800,13 @@ object SynthVstBuilder {
         val knobsRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
         if (!sync) {
             val rateKnob = if (rateAutoParamId != null) {
-                makeAutoKnob(context, "Rate", rate, "#A78BFA", rateAutoParamId) {
+                makeAutoKnob(context, "Rate", rate, "#A78BFA", rateAutoParamId, defaultRate) {
                     onRate(it)
                     vis.rate = it
                     AudioEngine.nativeSetSynthParam(track.index, rateParamId, it)
                 }
             } else {
-                makeKnob(context, "Rate", rate, "#A78BFA") {
+                makeKnob(context, "Rate", rate, "#A78BFA", defaultRate) {
                     onRate(it)
                     vis.rate = it
                     AudioEngine.nativeSetSynthParam(track.index, rateParamId, it)
@@ -693,7 +814,7 @@ object SynthVstBuilder {
             }
             knobsRow.addView(rateKnob)
         }
-        knobsRow.addView(makeKnob(context, "Amount", amount, "#38BDF8") {
+        knobsRow.addView(makeKnob(context, "Amount", amount, "#38BDF8", defaultAmount) {
             onAmount(it)
             vis.amount = it
             AudioEngine.nativeSetSynthParam(track.index, amountParamId, it)
@@ -739,9 +860,17 @@ object SynthVstBuilder {
         return wrapper
     }
 
-    private fun makeKnob(context: Context, label: String, initVal: Float, colorHex: String, onChange: (Float) -> Unit): RotaryKnobView {
+    private fun makeKnob(
+        context: Context,
+        label: String,
+        initVal: Float,
+        colorHex: String,
+        defVal: Float = 0.5f,
+        onChange: (Float) -> Unit
+    ): RotaryKnobView {
         return RotaryKnobView(context).apply {
             this.label = label
+            this.defaultValue = defVal
             this.value = initVal
             this.accentColor = Color.parseColor(colorHex)
             this.onDragStart = { beforeEditCb?.invoke() }
@@ -758,10 +887,12 @@ object SynthVstBuilder {
         initVal: Float,
         colorHex: String,
         autoParamId: Int,
+        defVal: Float = 0.5f,
         onChange: (Float) -> Unit
     ): RotaryKnobView {
         return RotaryKnobView(context).apply {
             this.label = label
+            this.defaultValue = defVal
             this.value = initVal
             this.accentColor = Color.parseColor(colorHex)
             this.onDragStart = { beforeEditCb?.invoke() }
@@ -788,6 +919,7 @@ object SynthVstBuilder {
         initVal: Float,
         targetId: Int,
         colorHex: String,
+        defVal: Float = 0.5f,
         onChange: (Float) -> Unit
     ): RotaryKnobView {
         val s = track.synth
@@ -797,6 +929,7 @@ object SynthVstBuilder {
         }
         return RotaryKnobView(context).apply {
             this.label = label
+            this.defaultValue = defVal
             this.value = initVal
             this.accentColor = Color.parseColor(colorHex)
             this.modBadge = activeSlot?.let { SynthPresets.modSources[s.modSources[it]] }

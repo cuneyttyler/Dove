@@ -81,6 +81,7 @@ class ArrangementView @JvmOverloads constructor(
     var onPlayheadSeek: ((beat: Float) -> Unit)? = null
     var onClipsModified: ((touchedTrackIndices: Set<Int>) -> Unit)? = null
     var onBeforeMutate: (() -> Unit)? = null
+    var onZoomChanged: (() -> Unit)? = null
 
     private val headerH = 44f
     private var barWidthPx = 210f
@@ -155,11 +156,22 @@ class ArrangementView @JvmOverloads constructor(
     }
     private val clipRect = RectF()
 
+    fun getBarWidthPx(): Float = barWidthPx
+    fun getRowHeightPx(): Float = rowHeightPx
+
+    fun setZoomState(barW: Float, rowH: Float) {
+        barWidthPx = barW.coerceIn(22f, 520f)
+        rowHeightPx = rowH.coerceIn(54f, 220f)
+        clampScroll()
+        invalidate()
+    }
+
     fun zoomBy(factor: Float) {
         barWidthPx = (barWidthPx * factor).coerceIn(22f, 520f)
         rowHeightPx = (rowHeightPx * factor).coerceIn(54f, 220f)
         clampScroll()
         invalidate()
+        onZoomChanged?.invoke()
     }
 
     private fun clampScroll() {
@@ -173,6 +185,7 @@ class ArrangementView @JvmOverloads constructor(
             barWidthPx = (barWidthPx * detector.scaleFactor).coerceIn(22f, 520f)
             clampScroll()
             invalidate()
+            onZoomChanged?.invoke()
             return true
         }
     })

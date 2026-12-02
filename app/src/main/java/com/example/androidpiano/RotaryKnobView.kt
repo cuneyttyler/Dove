@@ -22,6 +22,7 @@ class RotaryKnobView @JvmOverloads constructor(
         set(v) { field = v; invalidate() }
     var value: Float = 0.5f
         set(v) { field = v.coerceIn(0f, 1f); invalidate() }
+    var defaultValue: Float = 0.5f
     var accentColor: Int = Color.parseColor("#38BDF8")
         set(v) { field = v; arcPaint.color = v; invalidate() }
     var modBadge: String? = null
@@ -74,12 +75,23 @@ class RotaryKnobView @JvmOverloads constructor(
     private var dragStartVal = 0f
     private var dragStartedEmitted = false
     private var dragMoved = false
+    private var justResetOnDoubleTap = false
 
-    private val gestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+    private val gestureDetector: GestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onLongPress(e: MotionEvent) {
-            if (!dragMoved && !dragStartedEmitted) {
+            if (!dragMoved && !dragStartedEmitted && !justResetOnDoubleTap) {
                 onLongTap?.invoke(this@RotaryKnobView)
             }
+        }
+
+        override fun onDoubleTap(e: MotionEvent): Boolean {
+            justResetOnDoubleTap = true
+            dragMoved = true
+            dragStartedEmitted = true
+            onDragStart?.invoke()
+            value = defaultValue.coerceIn(0f, 1f)
+            onValueChanged?.invoke(value)
+            return true
         }
     })
 
@@ -120,11 +132,13 @@ class RotaryKnobView @JvmOverloads constructor(
                 dragStartVal = value
                 dragStartedEmitted = false
                 dragMoved = false
+                justResetOnDoubleTap = false
                 gestureDetector.setIsLongpressEnabled(true)
                 gestureDetector.onTouchEvent(event)
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
+                if (justResetOnDoubleTap) return true
                 if (kotlin.math.abs(event.y - dragStartY) > 6f || kotlin.math.abs(event.x - dragStartX) > 6f) {
                     dragMoved = true
                     gestureDetector.setIsLongpressEnabled(false)

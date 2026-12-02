@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.util.AttributeSet
+import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.View
 
@@ -39,11 +40,27 @@ class VerticalFaderView @JvmOverloads constructor(
             invalidate()
         }
 
+    var defaultNorm: Float = 0.75f
+
     var onDragStart: (() -> Unit)? = null
     var onValueChanged: ((Float) -> Unit)? = null
     var onDragEnd: (() -> Unit)? = null
 
     private var dragging = false
+    private var justDoubleTapped = false
+
+    private val gestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+        override fun onDoubleTap(e: MotionEvent): Boolean {
+            justDoubleTapped = true
+            dragging = false
+            onDragStart?.invoke()
+            norm = defaultNorm.coerceIn(0f, 1f)
+            onValueChanged?.invoke(norm)
+            onDragEnd?.invoke()
+            parent?.requestDisallowInterceptTouchEvent(false)
+            return true
+        }
+    })
 
     private val slotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#0B0F17")
@@ -144,6 +161,9 @@ class VerticalFaderView @JvmOverloads constructor(
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                justDoubleTapped = false
+                gestureDetector.onTouchEvent(event)
+                if (justDoubleTapped) return true
                 dragging = true
                 parent?.requestDisallowInterceptTouchEvent(true)
                 onDragStart?.invoke()
@@ -151,12 +171,18 @@ class VerticalFaderView @JvmOverloads constructor(
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
+                if (justDoubleTapped) return true
                 if (dragging) {
                     updateFromY(event.y)
                     return true
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                gestureDetector.onTouchEvent(event)
+                if (justDoubleTapped) {
+                    justDoubleTapped = false
+                    return true
+                }
                 if (dragging) {
                     dragging = false
                     parent?.requestDisallowInterceptTouchEvent(false)
