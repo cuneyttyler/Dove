@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.os.Handler
 import android.os.Looper
 import android.util.AttributeSet
@@ -11,6 +12,7 @@ import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
+import kotlin.math.pow
 
 class PianoRollView @JvmOverloads constructor(
     context: Context,
@@ -52,13 +54,24 @@ class PianoRollView @JvmOverloads constructor(
     var automationMode = false
         set(value) {
             field = value
+            activeAutoEditStep = null
+            autoDragNodeOrigStep = null
+            autoDragMoved = false
+            invalidate()
+        }
+    var autoDrawMode = false
+        set(value) {
+            field = value
+            activeAutoEditStep = null
+            autoDragNodeOrigStep = null
+            autoDragMoved = false
             invalidate()
         }
     var playheadBeat: Float = -1f
         set(value) {
             field = value
             if (followPlayhead && value >= 0f && width > 0) {
-                val gridLeft = if (automationMode) 0f else keyRulerWidth
+                val gridLeft = gridLeftPx()
                 val gridW = (width - gridLeft).coerceAtLeast(1f)
                 val cellW = cellWidthPx()
                 val px = (value / 0.25f) * cellW - scrollX
@@ -86,7 +99,10 @@ class PianoRollView @JvmOverloads constructor(
     private val totalRows = maxMidi - minMidi + 1 // 85 keys across 7 octaves
     private val visibleRows = 13 // ~1 octave visible cleanly at a time
     private val keyRulerWidth = 74f
+    private val autoRulerWidth = 96f
     private val headerH = 44f
+
+    private fun gridLeftPx(): Float = if (automationMode) autoRulerWidth else keyRulerWidth
     private var draggingRangeMarker = 0 // 0=none, 1=start, 2=end
     private var headerTouchActive = false
     private var headerDownX = 0f
@@ -133,7 +149,7 @@ class PianoRollView @JvmOverloads constructor(
     }
 
     private fun cellWidthPx(): Float {
-        val gridLeft = if (automationMode) 0f else keyRulerWidth
+        val gridLeft = gridLeftPx()
         val gridW = (width - gridLeft).coerceAtLeast(1f)
         return ((gridW / 64f) * zoomXFactor).coerceAtLeast(4f)
     }
@@ -192,6 +208,49 @@ class PianoRollView @JvmOverloads constructor(
     private var prevTwoFingerY = 0f
     private var marqueeActive = false
     private var marqueeDrawing = false
+    private var autoPanPrevX = 0f
+    private var autoDragNodeOrigStep: Int? = null
+    private var activeAutoEditStep: Int? = null
+    private var autoDragStartX = 0f
+    private var autoDragStartY = 0f
+    private var autoDragMoved = false
+    private var autoDragUndoPushed = false
+    private val autoCurvePath = Path()
+    private val autoFillPath = Path()
+    private val autoFillPaint = Paint().apply {
+        color = Color.argb(46, 245, 158, 11)
+        style = Paint.Style.FILL
+    }
+    private val autoCurvePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#F59E0B")
+        style = Paint.Style.STROKE
+        strokeWidth = 4.5f
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val autoTailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(120, 245, 158, 11)
+        style = Paint.Style.STROKE
+        strokeWidth = 3f
+    }
+    private val autoNodeBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        style = Paint.Style.STROKE
+        strokeWidth = 3f
+    }
+    private val autoAxisTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#94A3B8")
+        textSize = 18f
+        textAlign = Paint.Align.RIGHT
+    }
+    private val autoTooltipBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#0F172A")
+    }
+    private val autoTooltipTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#FDE68A")
+        textSize = 20f
+        textAlign = Paint.Align.CENTER
+    }
     private var marqueeStartX = 0f
     private var marqueeStartY = 0f
     private var marqueeCurX = 0f
@@ -299,6 +358,19 @@ class PianoRollView @JvmOverloads constructor(
         }
     }
 
+    fun scrollToSelectedClip() {
+        val t = track ?: return
+        val targetId = selectedClipId ?: t.clips.firstOrNull()?.id ?: return
+        val sel = t.clips.firstOrNull { it.id == targetId } ?: return
+        if (visibility == View.VISIBLE && width > 0 && height > headerH) {
+            applyScrollToClip(sel)
+            pendingScrollClipId = null
+            invalidate()
+        } else {
+            pendingScrollClipId = targetId
+        }
+    }
+
     fun bindTrack(t: DawTrackState, clipId: Long? = null, preserveViewport: Boolean = false) {
         track = t
         val targetId = clipId ?: t.clips.firstOrNull()?.id
@@ -306,7 +378,7 @@ class PianoRollView @JvmOverloads constructor(
         if (!preserveViewport) {
             pendingScrollClipId = targetId
             val sel = t.clips.firstOrNull { it.id == targetId }
-            if (sel != null && width > 0 && height > headerH) {
+            if (sel != null && visibility == View.VISIBLE && width > 0 && height > headerH) {
                 applyScrollToClip(sel)
                 pendingScrollClipId = null
             }
@@ -316,19 +388,59 @@ class PianoRollView @JvmOverloads constructor(
         invalidate()
     }
 
+    private fun autoUnitTag(paramId: Int): String = when (paramId) {
+        0 -> "dB"
+        1 -> "PAN"
+        2, 8 -> "Hz"
+        else -> "%"
+    }
+
+    private fun formatAutoValue(paramId: Int, norm: Float): String {
+        val v = norm.coerceIn(0f, 1f)
+        return when (paramId) {
+            0 -> {
+                val gain = v * 3.0f
+                if (gain <= 0.001f) "-∞ dB"
+                else {
+                    val db = 20f * kotlin.math.log10(gain)
+                    when {
+                        kotlin.math.abs(db) < 0.08f -> "0.0 dB"
+                        db > 0f -> String.format(java.util.Locale.US, "+%.1fdB", db)
+                        else -> String.format(java.util.Locale.US, "%.1fdB", db)
+                    }
+                }
+            }
+            1 -> {
+                val pct = kotlin.math.round((v * 2f - 1f) * 100f).toInt().coerceIn(-100, 100)
+                when {
+                    pct == 0 -> "C"
+                    pct < 0 -> "L${-pct}"
+                    else -> "R$pct"
+                }
+            }
+            2 -> {
+                val fc = 60f + v.toDouble().pow(2.6).toFloat() * 16500f
+                if (fc >= 1000f) String.format(java.util.Locale.US, "%.1fk", fc / 1000f)
+                else "${fc.toInt()}Hz"
+            }
+            8 -> {
+                val hz = 0.1f + v * 18.0f
+                String.format(java.util.Locale.US, "%.1fHz", hz)
+            }
+            else -> "${(v * 100f).toInt()}%"
+        }
+    }
+
     override fun onDraw(canvas: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
         canvas.drawRect(0f, 0f, w, h, bgPaint)
 
-        val gridLeft = if (automationMode) 0f else keyRulerWidth
+        val gridLeft = gridLeftPx()
         val cellW = cellWidthPx()
         ensureScrollYInitialized()
         val cellH = rowHeightPx()
         val gridH = (h - headerH).coerceAtLeast(1f)
-
-        canvas.save()
-        canvas.clipRect(0f, headerH, w, h)
 
         val t = track
         pendingScrollClipId?.let { pid ->
@@ -337,6 +449,10 @@ class PianoRollView @JvmOverloads constructor(
                 pendingScrollClipId = null
             }
         }
+
+        canvas.save()
+        canvas.clipRect(gridLeft, headerH, w, h)
+
         val selClip = t?.clips?.firstOrNull { it.id == selectedClipId }
         if (selClip != null) {
             val sx = (gridLeft + selClip.startStep * cellW - scrollX).coerceAtLeast(gridLeft)
@@ -358,10 +474,13 @@ class PianoRollView @JvmOverloads constructor(
                 canvas.drawLine(gridLeft, top + cellH, w, top + cellH, if (note % 12 == 0) beatPaint else gridPaint)
             }
         } else {
-            val autoCellH = gridH / visibleRows
-            for (r in 0..visibleRows) {
-                val y = headerH + r * autoCellH
-                canvas.drawLine(gridLeft, y, w, y, gridPaint)
+            val pid = t?.activeAutoParam ?: 0
+            val guideMarks = if (pid == 0) listOf(1.0f, 0.75f, 0.5f, 1f / 3f, 0.16f, 0.0f) else listOf(1.0f, 0.75f, 0.5f, 0.25f, 0.0f)
+            for (gm in guideMarks) {
+                val gy = headerH + (1f - gm) * gridH
+                val isRef = (pid == 0 && kotlin.math.abs(gm - 1f / 3f) < 0.02f) || (pid == 1 && gm == 0.5f)
+                canvas.drawLine(gridLeft, gy, w, gy, if (isRef) endMarkerPaint.apply { alpha = 100 } else gridPaint)
+                if (isRef) endMarkerPaint.alpha = 255
             }
         }
 
@@ -413,27 +532,79 @@ class PianoRollView @JvmOverloads constructor(
             } else {
                 val lane = t.automationLanes[t.activeAutoParam] ?: emptyMap()
                 val pName = AutomationParams.names.getOrElse(t.activeAutoParam) { "Volume" }
+                val modeHint = if (autoDrawMode) "Draw ON: Tap/drag to draw • Tap node to remove" else "Pan mode: Drag to scroll • Tap Pencil icon to draw"
                 val labelP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = Color.parseColor("#F59E0B")
-                    textSize = 24f
+                    textSize = 22f
                 }
-                canvas.drawText("Automation: $pName (Tap or drag to draw curve)", 16f, headerH + 30f, labelP)
+                canvas.drawText("Automation: $pName • $modeHint", gridLeft + 14f, headerH + 28f, labelP)
 
                 val sorted = lane.entries.sortedBy { it.key }
-                for (i in sorted.indices) {
-                    val (s, v) = sorted[i]
-                    val x = gridLeft + (s + 0.5f) * cellW - scrollX
-                    val y = headerH + (1f - v) * gridH
-                    canvas.drawCircle(x, y, 10f, autoPaint)
-                    if (i > 0) {
-                        val (ps, pv) = sorted[i - 1]
-                        canvas.drawLine(gridLeft + (ps + 0.5f) * cellW - scrollX, headerH + (1f - pv) * gridH, x, y, autoPaint)
+                if (sorted.isNotEmpty()) {
+                    val firstPt = sorted.first()
+                    val firstX = gridLeft + (firstPt.key + 0.5f) * cellW - scrollX
+                    val firstY = headerH + (1f - firstPt.value) * gridH
+                    if (firstX > gridLeft) {
+                        canvas.drawLine(gridLeft, firstY, firstX, firstY, autoTailPaint)
+                    }
+
+                    autoCurvePath.reset()
+                    autoFillPath.reset()
+                    autoCurvePath.moveTo(firstX, firstY)
+                    autoFillPath.moveTo(firstX, h)
+                    autoFillPath.lineTo(firstX, firstY)
+
+                    for (i in 0 until sorted.size - 1) {
+                        val (s0, v0) = sorted[i]
+                        val (s1, v1) = sorted[i + 1]
+                        val x0 = gridLeft + (s0 + 0.5f) * cellW - scrollX
+                        val x1 = gridLeft + (s1 + 0.5f) * cellW - scrollX
+                        val segs = 16
+                        for (k in 1..segs) {
+                            val u = k / segs.toFloat()
+                            val smoothT = 0.5f - 0.5f * kotlin.math.cos(u * kotlin.math.PI).toFloat()
+                            val sx = x0 + u * (x1 - x0)
+                            val sv = v0 + smoothT * (v1 - v0)
+                            val sy = headerH + (1f - sv) * gridH
+                            autoCurvePath.lineTo(sx, sy)
+                            autoFillPath.lineTo(sx, sy)
+                        }
+                    }
+
+                    val lastPt = sorted.last()
+                    val lastX = gridLeft + (lastPt.key + 0.5f) * cellW - scrollX
+                    val lastY = headerH + (1f - lastPt.value) * gridH
+                    autoFillPath.lineTo(lastX, h)
+                    autoFillPath.close()
+
+                    canvas.drawPath(autoFillPath, autoFillPaint)
+                    canvas.drawPath(autoCurvePath, autoCurvePaint)
+                    if (lastX < w) {
+                        canvas.drawLine(lastX, lastY, w, lastY, autoTailPaint)
+                    }
+
+                    for ((s, v) in sorted) {
+                        val x = gridLeft + (s + 0.5f) * cellW - scrollX
+                        val y = headerH + (1f - v) * gridH
+                        if (x < gridLeft - 24f || x > w + 24f) continue
+                        val isActive = s == activeAutoEditStep
+                        canvas.drawCircle(x, y, if (isActive) 15f else 11f, autoPaint)
+                        canvas.drawCircle(x, y, if (isActive) 15f else 11f, autoNodeBorderPaint)
+                        if (isActive) {
+                            val tip = formatAutoValue(t.activeAutoParam, v)
+                            val ty = if (y > headerH + 46f) y - 24f else y + 38f
+                            canvas.drawRoundRect(x - 48f, ty - 22f, x + 48f, ty + 8f, 8f, 8f, autoTooltipBgPaint)
+                            canvas.drawText(tip, x, ty - 1f, autoTooltipTextPaint)
+                        }
                     }
                 }
             }
         }
+        canvas.restore()
 
-        // Draw fixed Piano key ruler inside body clip
+        // Draw fixed left ruler (Piano Keys OR Automation Unit Axis)
+        canvas.save()
+        canvas.clipRect(0f, headerH, gridLeft, h)
         if (!automationMode) {
             for (r in firstVisRow..lastVisRow) {
                 val note = maxMidi - r
@@ -447,15 +618,25 @@ class PianoRollView @JvmOverloads constructor(
                 }
                 canvas.drawText(noteName(note), 8f, top + cellH * 0.68f, keyLabelPaint)
             }
+        } else {
+            canvas.drawRect(0f, headerH, gridLeft - 2f, h, rowDarkPaint)
+            canvas.drawLine(gridLeft - 2f, headerH, gridLeft - 2f, h, headerBorderPaint)
+            val pid = t?.activeAutoParam ?: 0
+            val marks = if (pid == 0) listOf(1.0f, 0.75f, 0.5f, 1f / 3f, 0.16f, 0.0f) else listOf(1.0f, 0.75f, 0.5f, 0.25f, 0.0f)
+            for (m in marks) {
+                val rawY = headerH + (1f - m) * gridH
+                val labelY = rawY.coerceIn(headerH + 22f, h - 8f)
+                val isRef = (pid == 0 && kotlin.math.abs(m - 1f / 3f) < 0.02f) || (pid == 1 && m == 0.5f)
+                autoAxisTextPaint.color = if (isRef) Color.parseColor("#F59E0B") else Color.parseColor("#94A3B8")
+                canvas.drawText(formatAutoValue(pid, m), gridLeft - 10f, labelY + 6f, autoAxisTextPaint)
+            }
         }
         canvas.restore()
 
         // Top Timer Ruler
         canvas.drawRect(0f, 0f, w, headerH, headerPaint)
-        if (!automationMode) {
-            canvas.drawRect(0f, 0f, gridLeft - 2f, headerH, rowDarkPaint)
-            canvas.drawText("TIME", 10f, 29f, headerTextPaint)
-        }
+        canvas.drawRect(0f, 0f, gridLeft - 2f, headerH, rowDarkPaint)
+        canvas.drawText(if (automationMode) autoUnitTag(t?.activeAutoParam ?: 0) else "TIME", 10f, 29f, headerTextPaint)
         canvas.save()
         canvas.clipRect(gridLeft, 0f, w, headerH)
         val rStartX = gridLeft + rangeStartStep * cellW - scrollX
@@ -788,7 +969,7 @@ class PianoRollView @JvmOverloads constructor(
             return true
         }
         val t = track ?: return false
-        val gridLeft = if (automationMode) 0f else keyRulerWidth
+        val gridLeft = gridLeftPx()
         val cellW = cellWidthPx()
         if (handleTimerTouchEvent(event, gridLeft, cellW)) {
             multiTapDetector.cancel()
@@ -1001,18 +1182,108 @@ class PianoRollView @JvmOverloads constructor(
             return noteGestureDetector.onTouchEvent(event)
         }
 
-        if (event.y > headerH && (event.action == MotionEvent.ACTION_DOWN || event.action == MotionEvent.ACTION_MOVE)) {
-            val step = ((event.x + scrollX) / cellW).toInt().coerceAtLeast(0)
-            if (event.action == MotionEvent.ACTION_DOWN) {
-                onBeforeTouchMutate?.invoke()
+        // Automation mode touch handling: Navigate when Draw OFF, Draw/Edit/Click-to-remove when Draw ON
+        val gridH = (height - headerH).coerceAtLeast(1f)
+        val lane = t.automationLanes.getOrPut(t.activeAutoParam) { mutableMapOf() }
+        if (!autoDrawMode) {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    autoPanPrevX = event.x
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    return true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    scrollX = (scrollX - (event.x - autoPanPrevX)).coerceAtLeast(0f)
+                    autoPanPrevX = event.x
+                    invalidate()
+                    return true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    return true
+                }
             }
-            val gridH = (height - headerH).coerceAtLeast(1f)
-            val valNorm = (1f - ((event.y - headerH) / gridH)).coerceIn(0f, 1f)
-            val lane = t.automationLanes.getOrPut(t.activeAutoParam) { mutableMapOf() }
-            lane[step] = valNorm
-            onGridChanged?.invoke()
-            invalidate()
-            return true
+            return super.onTouchEvent(event)
+        }
+
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                if (event.x < gridLeft || event.y <= headerH) return false
+                parent?.requestDisallowInterceptTouchEvent(true)
+                val hitEntry = lane.entries.minByOrNull { (s, v) ->
+                    val nx = gridLeft + (s + 0.5f) * cellW - scrollX
+                    val ny = headerH + (1f - v) * gridH
+                    kotlin.math.hypot(nx - event.x, ny - event.y)
+                }?.takeIf { (s, v) ->
+                    val nx = gridLeft + (s + 0.5f) * cellW - scrollX
+                    val ny = headerH + (1f - v) * gridH
+                    kotlin.math.hypot(nx - event.x, ny - event.y) <= 32f
+                }
+
+                if (hitEntry != null) {
+                    autoDragNodeOrigStep = hitEntry.key
+                    activeAutoEditStep = hitEntry.key
+                    autoDragStartX = event.x
+                    autoDragStartY = event.y
+                    autoDragMoved = false
+                    autoDragUndoPushed = false
+                    invalidate()
+                } else {
+                    autoDragNodeOrigStep = null
+                    autoDragUndoPushed = true
+                    onBeforeTouchMutate?.invoke()
+                    val step = (((event.x - gridLeft) + scrollX) / cellW).toInt().coerceAtLeast(0)
+                    val valNorm = (1f - ((event.y - headerH) / gridH)).coerceIn(0f, 1f)
+                    lane[step] = valNorm
+                    activeAutoEditStep = step
+                    autoDragMoved = true
+                    onGridChanged?.invoke()
+                    invalidate()
+                }
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val valNorm = (1f - ((event.y - headerH) / gridH)).coerceIn(0f, 1f)
+                val curStep = (((event.x - gridLeft).coerceAtLeast(0f) + scrollX) / cellW).toInt().coerceAtLeast(0)
+                if (autoDragNodeOrigStep != null) {
+                    if (!autoDragMoved && kotlin.math.hypot(event.x - autoDragStartX, event.y - autoDragStartY) > 10f) {
+                        autoDragMoved = true
+                        if (!autoDragUndoPushed) {
+                            autoDragUndoPushed = true
+                            onBeforeTouchMutate?.invoke()
+                        }
+                    }
+                    if (autoDragMoved) {
+                        activeAutoEditStep?.let { oldStep ->
+                            if (oldStep != curStep) lane.remove(oldStep)
+                        }
+                        lane[curStep] = valNorm
+                        activeAutoEditStep = curStep
+                        onGridChanged?.invoke()
+                        invalidate()
+                    }
+                } else if (autoDragMoved) {
+                    lane[curStep] = valNorm
+                    activeAutoEditStep = curStep
+                    onGridChanged?.invoke()
+                    invalidate()
+                }
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (event.actionMasked == MotionEvent.ACTION_UP && autoDragNodeOrigStep != null && !autoDragMoved) {
+                    onBeforeTouchMutate?.invoke()
+                    lane.remove(autoDragNodeOrigStep)
+                    onGridChanged?.invoke()
+                }
+                autoDragNodeOrigStep = null
+                activeAutoEditStep = null
+                autoDragMoved = false
+                autoDragUndoPushed = false
+                parent?.requestDisallowInterceptTouchEvent(false)
+                invalidate()
+                return true
+            }
         }
         return super.onTouchEvent(event)
     }

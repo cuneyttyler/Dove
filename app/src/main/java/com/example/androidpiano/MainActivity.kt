@@ -1070,8 +1070,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun copySynthState(src: SynthState, dst: SynthState) {
         dst.presetName = src.presetName
-        dst.osc1Enabled = src.osc1Enabled; dst.osc1Wave = src.osc1Wave; dst.osc1Level = src.osc1Level; dst.osc1Coarse = src.osc1Coarse; dst.osc1Detune = src.osc1Detune
-        dst.osc2Enabled = src.osc2Enabled; dst.osc2Wave = src.osc2Wave; dst.osc2Level = src.osc2Level; dst.osc2Coarse = src.osc2Coarse; dst.osc2Detune = src.osc2Detune
+        dst.osc1Enabled = src.osc1Enabled; dst.osc1Wave = src.osc1Wave; dst.osc1Level = src.osc1Level; dst.osc1Coarse = src.osc1Coarse; dst.osc1Detune = src.osc1Detune; dst.osc1Noise = src.osc1Noise
+        dst.osc2Enabled = src.osc2Enabled; dst.osc2Wave = src.osc2Wave; dst.osc2Level = src.osc2Level; dst.osc2Coarse = src.osc2Coarse; dst.osc2Detune = src.osc2Detune; dst.osc2Noise = src.osc2Noise
         dst.subEnabled = src.subEnabled; dst.subLevel = src.subLevel; dst.noiseEnabled = src.noiseEnabled; dst.noiseLevel = src.noiseLevel; dst.fmAmount = src.fmAmount
         dst.filterModel = src.filterModel; dst.cutoff = src.cutoff; dst.resonance = src.resonance; dst.filterDrive = src.filterDrive
         dst.volAttack = src.volAttack; dst.volDecay = src.volDecay; dst.volSustain = src.volSustain; dst.volRelease = src.volRelease
@@ -1328,6 +1328,7 @@ class MainActivity : AppCompatActivity() {
             "Double tap an unselected note: multi-select multiple notes. Double tap a selected note: delete that note.",
             "Double tap empty grid: clear note selection.",
             "One-finger drag on empty grid pans Piano Roll (or draws a selection rectangle when ▭ Select is active); tap left piano keys to preview pitch.",
+            "In Automation mode, drag to scroll/navigate by default; toggle the Pencil icon next to Auto to draw smooth S-curves, drag nodes, or tap a node to delete it.",
             "Long-tap grid or notes: Copy Selected, Cut Selected, Duplicate Selected, Paste Notes, Delete Selected, Select All in Clip, or Clear Selection.",
             "Drag selected note body to move all selected notes; drag left/right edges to resize start or length.",
             "Two-finger drag also pans; pinch or tap − / + buttons to zoom horizontally; tap Notes / Auto to draw Parameter Automation."
@@ -2084,11 +2085,16 @@ class MainActivity : AppCompatActivity() {
         }
         val validIds = AutomationParams.idsForEngine(t.catalogItem.engineType)
         t.activeAutoParam = if (paramId in validIds) paramId else validIds.first()
+        val preservedClip = arrangementView.selectedClipId?.takeIf { cid -> t.clips.any { it.id == cid } }
+            ?: selectedClipId?.takeIf { cid -> t.clips.any { it.id == cid } }
+            ?: t.clips.firstOrNull()?.id
+        selectedClipId = preservedClip
         pianoRoll.automationMode = true
-        selectTrackByListPos(listPos)
+        selectTrackByListPos(listPos, preservePianoViewport = false)
         findViewById<Button>(R.id.btnAutoToggle).text = "Auto"
         refreshAutoParamSpinner(t)
         showWorkspaceTab(1)
+        pianoRoll.post { pianoRoll.scrollToSelectedClip() }
         rebuildTrackList()
     }
 
@@ -2366,6 +2372,7 @@ class MainActivity : AppCompatActivity() {
         pianoRoll.automationMode = false
         findViewById<Button>(R.id.btnAutoToggle).text = "Notes"
         findViewById<Spinner>(R.id.spinnerAutoParam).visibility = View.GONE
+        findViewById<ImageButton>(R.id.btnAutoDraw).visibility = View.GONE
         findViewById<Spinner>(R.id.spinnerRollGridSize).visibility = if (currentWorkspaceTab == 1) View.VISIBLE else View.GONE
         findViewById<Spinner>(R.id.spinnerRollSnap).visibility = if (currentWorkspaceTab == 1) View.VISIBLE else View.GONE
         if (returnToPrevTab && workspaceTabBeforeAuto != 1) {
@@ -2454,6 +2461,7 @@ class MainActivity : AppCompatActivity() {
         val tabFx = findViewById<Button>(R.id.tabFx)
         val tabMixer = findViewById<Button>(R.id.tabMixer)
         val autoSpin = findViewById<Spinner>(R.id.spinnerAutoParam)
+        val btnAutoDraw = findViewById<ImageButton>(R.id.btnAutoDraw)
         val rollGridSpin = findViewById<Spinner>(R.id.spinnerRollGridSize)
         val rollSnapSpin = findViewById<Spinner>(R.id.spinnerRollSnap)
         val btnAuto = findViewById<Button>(R.id.btnAutoToggle)
@@ -2476,10 +2484,12 @@ class MainActivity : AppCompatActivity() {
         rollGridSpin.visibility = if (which == 1 && !pianoRoll.automationMode) View.VISIBLE else View.GONE
         rollSnapSpin.visibility = if (which == 1 && !pianoRoll.automationMode) View.VISIBLE else View.GONE
         autoSpin.visibility = if (which == 1 && pianoRoll.automationMode) View.VISIBLE else View.GONE
+        btnAutoDraw.visibility = if (which == 1 && pianoRoll.automationMode) View.VISIBLE else View.GONE
         btnAuto.visibility = if (which == 1) View.VISIBLE else View.GONE
         btnClear.visibility = if (which == 1) View.VISIBLE else View.GONE
         if (which == 1) {
             btnAuto.text = if (pianoRoll.automationMode) "Auto" else "Notes"
+            updateAutoDrawButtonUi(btnAutoDraw)
             tracks.getOrNull(selectedTrackIdx)?.let { refreshAutoParamSpinner(it) }
         }
 
@@ -2495,12 +2505,25 @@ class MainActivity : AppCompatActivity() {
         if (which == 4) rebuildMixerPanel()
     }
 
+    private fun updateAutoDrawButtonUi(btn: ImageButton = findViewById(R.id.btnAutoDraw)) {
+        val active = pianoRoll.autoDrawMode
+        btn.setBackgroundColor(Color.parseColor(if (active) "#F59E0B" else "#1E293B"))
+        btn.setColorFilter(Color.parseColor(if (active) "#0B0F17" else "#CBD5E1"))
+    }
+
     private fun setupWorkspaceTabs() {
         val autoSpin = findViewById<Spinner>(R.id.spinnerAutoParam)
+        val btnAutoDraw = findViewById<ImageButton>(R.id.btnAutoDraw)
         val rollGridSpin = findViewById<Spinner>(R.id.spinnerRollGridSize)
         val rollSnapSpin = findViewById<Spinner>(R.id.spinnerRollSnap)
         val btnAuto = findViewById<Button>(R.id.btnAutoToggle)
         val btnClear = findViewById<Button>(R.id.btnClearRoll)
+
+        updateAutoDrawButtonUi(btnAutoDraw)
+        btnAutoDraw.setOnClickListener {
+            pianoRoll.autoDrawMode = !pianoRoll.autoDrawMode
+            updateAutoDrawButtonUi(btnAutoDraw)
+        }
 
         val rollGridLabels = listOf("Grid: 1/16", "Grid: 1/8", "Grid: 1/4", "Grid: 1/2", "Grid: 1 Bar")
         val rollGridVals = listOf(1, 2, 4, 8, 16)

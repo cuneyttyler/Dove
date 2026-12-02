@@ -75,12 +75,14 @@ public:
     float osc1Level = 0.85f;
     float osc1Coarse = 0.0f; // semitones -24..+24
     float osc1Detune = 0.15f;
+    float osc1Noise = 0.0f;
 
     bool osc2Enabled = true;
     OscWave osc2Wave = OscWave::Saw;
     float osc2Level = 0.6f;
     float osc2Coarse = 0.0f;
     float osc2Detune = 0.25f;
+    float osc2Noise = 0.0f;
 
     bool subEnabled = true;
     float subLevel = 0.25f;
@@ -193,6 +195,8 @@ public:
             case 65: osc2Enabled = value >= 0.5f; break;
             case 66: subEnabled = value >= 0.5f; break;
             case 67: noiseEnabled = value >= 0.5f; break;
+            case 68: osc1Noise = std::clamp(value, 0.0f, 1.0f); break;
+            case 69: osc2Noise = std::clamp(value, 0.0f, 1.0f); break;
             default: {
                 if (id >= 40 && id < 64) {
                     int slot = (id - 40) / 3;
@@ -314,8 +318,8 @@ public:
                 double inc2 = (f2 * (1.0 + det * 0.018)) / sr;
                 double incSub = (v.freq * 0.5 * pitchMult) / sr;
 
-                float s1 = osc1Enabled ? renderWave(v.p1, v.p1b, osc1Wave, fm, pulseWidth) : 0.0f;
-                float s2 = osc2Enabled ? renderWave(v.p2, v.p1b, osc2Wave, fm, pulseWidth) : 0.0f;
+                float s1 = osc1Enabled ? (renderWave(v.p1, v.p1b, osc1Wave, fm, pulseWidth) + nextNoise(mRng) * osc1Noise) : 0.0f;
+                float s2 = osc2Enabled ? (renderWave(v.p2, v.p1b, osc2Wave, fm, pulseWidth) + nextNoise(mRng) * osc2Noise) : 0.0f;
                 float sub = subEnabled ? static_cast<float>(std::sin(2.0 * M_PI * v.pSub)) : 0.0f;
                 float nse = noiseEnabled ? nextNoise(mRng) : 0.0f;
 

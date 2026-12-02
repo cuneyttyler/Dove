@@ -275,7 +275,8 @@ void DoveEngine::evaluateAutomation(int trackIdx, double beat) {
         float val = 0.0f;
         if (prev && next && next->beat > prev->beat) {
             float t = static_cast<float>((beat - prev->beat) / (next->beat - prev->beat));
-            val = prev->value + t * (next->value - prev->value);
+            float smoothT = 0.5f - 0.5f * std::cos(t * 3.14159265358979323846f);
+            val = prev->value + smoothT * (next->value - prev->value);
         } else if (prev) {
             val = prev->value;
         } else {

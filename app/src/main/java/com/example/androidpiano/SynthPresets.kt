@@ -204,6 +204,8 @@ object SynthPresets {
         AudioEngine.nativeSetSynthParam(t, 65, if (s.osc2Enabled) 1f else 0f)
         AudioEngine.nativeSetSynthParam(t, 66, if (s.subEnabled) 1f else 0f)
         AudioEngine.nativeSetSynthParam(t, 67, if (s.noiseEnabled) 1f else 0f)
+        AudioEngine.nativeSetSynthParam(t, 68, s.osc1Noise)
+        AudioEngine.nativeSetSynthParam(t, 69, s.osc2Noise)
         for (slot in 0 until 8) {
             AudioEngine.nativeSetSynthParam(t, 40 + slot * 3, s.modSources[slot].toFloat())
             AudioEngine.nativeSetSynthParam(t, 41 + slot * 3, s.modTargets[slot].toFloat())

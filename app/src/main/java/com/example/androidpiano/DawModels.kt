@@ -67,11 +67,13 @@ data class SynthState(
     var osc1Level: Float = 0.85f,
     var osc1Coarse: Float = 0.5f,
     var osc1Detune: Float = 0.25f,
+    var osc1Noise: Float = 0.0f,
     var osc2Enabled: Boolean = true,
     var osc2Wave: Int = 2, // Saw
     var osc2Level: Float = 0.6f,
     var osc2Coarse: Float = 0.5f,
     var osc2Detune: Float = 0.35f,
+    var osc2Noise: Float = 0.0f,
     var subEnabled: Boolean = true,
     var subLevel: Float = 0.25f,
     var noiseEnabled: Boolean = true,

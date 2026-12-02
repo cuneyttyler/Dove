@@ -226,6 +226,9 @@ object SynthVstBuilder {
         osc1Knobs.addView(makeModKnob(context, track, "Detune", s.osc1Detune, 3, "#8B5CF6", def.osc1Detune) {
             s.osc1Detune = it; AudioEngine.nativeSetSynthParam(track.index, 3, it)
         })
+        osc1Knobs.addView(makeKnob(context, "Noise", s.osc1Noise, "#8B5CF6", def.osc1Noise) {
+            s.osc1Noise = it; AudioEngine.nativeSetSynthParam(track.index, 68, it)
+        })
         osc1Right.addView(osc1Knobs)
         parent.addView(splitCard(context, "OSCILLATOR 1 (Long-tap knob to Modulate)", wf1, osc1Right, 185))
 
@@ -279,6 +282,9 @@ object SynthVstBuilder {
         })
         osc2KnobsA.addView(makeModKnob(context, track, "Detune", s.osc2Detune, 3, "#38BDF8", def.osc2Detune) {
             s.osc2Detune = it; AudioEngine.nativeSetSynthParam(track.index, 7, it)
+        })
+        osc2KnobsA.addView(makeKnob(context, "Noise", s.osc2Noise, "#38BDF8", def.osc2Noise) {
+            s.osc2Noise = it; AudioEngine.nativeSetSynthParam(track.index, 69, it)
         })
         val osc2KnobsB = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
         osc2KnobsB.addView(makeModKnob(context, track, "Sub", s.subLevel, 8, "#F59E0B", def.subLevel) {
